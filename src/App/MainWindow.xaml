@@ -1,0 +1,143 @@
+<Window x:Class="Cadra.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Cadra"
+        Title="CADRA" Icon="Assets/Cadra.ico" Width="1440" Height="900" MinWidth="850" MinHeight="590"
+        WindowStartupLocation="CenterScreen" AllowDrop="True" Closing="OnClosing">
+  <Window.Resources>
+    <ItemsPanelTemplate x:Key="HorizontalPhotos"><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+    <ItemsPanelTemplate x:Key="PhotoWall"><WrapPanel/></ItemsPanelTemplate>
+    <DataTemplate x:Key="Thumbnail">
+      <Grid Width="94" Height="76" ToolTip="{Binding Detail}">
+        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="19"/></Grid.RowDefinitions>
+        <Border Background="#262626" CornerRadius="2">
+          <Image Loaded="LoadThumbnail" Stretch="Uniform"/>
+        </Border>
+        <TextBlock Grid.Row="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="3,1"/>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="WallThumbnail">
+      <Grid Width="142" Height="124" ToolTip="{Binding Detail}">
+        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="22"/></Grid.RowDefinitions>
+        <Border Background="#262626" CornerRadius="2">
+          <Image Loaded="LoadThumbnail" Stretch="Uniform"/>
+        </Border>
+        <TextBlock Grid.Row="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" Margin="5,2"/>
+      </Grid>
+    </DataTemplate>
+  </Window.Resources>
+  <DockPanel LastChildFill="True">
+    <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+      <Menu x:Name="MainMenu" Height="29"/>
+    </Border>
+    <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+      <DockPanel Margin="12,8">
+        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+          <Button x:Name="ComposeTab" Content="COMPOSER" Click="ActionClick" Tag="composer" Margin="0,0,4,0"/>
+          <Button x:Name="PhotosTab" Content="PHOTOS" Click="ActionClick" Tag="photos"/>
+          <Border Width="1" Margin="13,2" Background="{StaticResource Line}"/>
+          <Button Content="Importer…" Style="{StaticResource Primary}" Click="ActionClick" Tag="import" ToolTip="Importer des photos · Ctrl+I"/>
+          <Button Content="Grille…" Click="ActionClick" Tag="grid" Margin="5,0,0,0"/>
+          <Button Content="Modèles…" Click="ActionClick" Tag="templates" Margin="5,0,0,0"/>
+          <Button Content="Paginer" Click="ActionClick" Tag="paginate" Margin="5,0,0,0" ToolTip="Répartir les photos selon le mode de pagination"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button x:Name="UndoButton" Content="↶" FontSize="16" Click="ActionClick" Tag="undo" ToolTip="Annuler · Ctrl+Z"
+                  AutomationProperties.Name="Annuler" Padding="10,2"/>
+          <Button x:Name="RedoButton" Content="↷" FontSize="16" Click="ActionClick" Tag="redo" ToolTip="Rétablir · Ctrl+Y"
+                  AutomationProperties.Name="Rétablir" Padding="10,2" Margin="4,0,0,0"/>
+          <Button Content="Inspecteur" Click="ActionClick" Tag="inspector" Margin="8,0,0,0"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="{StaticResource Base}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
+      <DockPanel Margin="11,5">
+        <Button DockPanel.Dock="Right" x:Name="CancelImport" Content="Annuler" Visibility="Collapsed" Margin="8,0,0,0"/><TextBlock DockPanel.Dock="Right" x:Name="Metrics" Foreground="{StaticResource Muted}" FontSize="11"/>
+        <TextBlock x:Name="Status" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+      </DockPanel>
+    </Border>
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition x:Name="InspectorGutter" Width="4"/>
+        <ColumnDefinition x:Name="InspectorColumn" Width="274"/>
+      </Grid.ColumnDefinitions>
+      <Grid x:Name="ComposeWorkspace">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="*"/>
+          <RowDefinition Height="39"/>
+          <RowDefinition x:Name="FilmGutter" Height="4"/>
+          <RowDefinition x:Name="FilmRow" Height="122"/>
+        </Grid.RowDefinitions>
+        <local:SheetView x:Name="Sheet" Grid.Row="0" Focusable="True" ClipToBounds="True" AutomationProperties.Name="Page de composition"/>
+        <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
+          <DockPanel Margin="8,4">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <Button Content="−" Click="ActionClick" Tag="zoomOut" ToolTip="Réduire le zoom" Padding="8,2"/>
+              <Button x:Name="ZoomButton" Content="Ajuster" Click="ActionClick" Tag="fit" Margin="3,0" Padding="8,2"/>
+              <Button Content="+" Click="ActionClick" Tag="zoomIn" ToolTip="Agrandir le zoom" Padding="8,2"/>
+              <Button Content="Aperçu" Click="ActionClick" Tag="clean" ToolTip="Afficher la page sans guides" Margin="6,0,0,0" Padding="8,2"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+              <Button Content="‹" Click="ActionClick" Tag="prev" AutomationProperties.Name="Page précédente" Padding="9,1"/>
+              <ComboBox x:Name="PageChoice" MinWidth="104" MaxWidth="150" Margin="4,0" VerticalContentAlignment="Center"
+                        SelectionChanged="ChangePage" AutomationProperties.Name="Navigation des pages"/>
+              <Button Content="›" Click="ActionClick" Tag="next" AutomationProperties.Name="Page suivante" Padding="9,1"/>
+              <Button Content="+ Page" Click="ActionClick" Tag="newPage" Margin="8,0,0,0" Padding="8,2"/>
+              <Button Content="⋯" Click="ActionClick" Tag="pageMenu" Margin="4,0,0,0" Padding="8,2" ToolTip="Actions sur la page"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+        <GridSplitter x:Name="FilmSplitter" Grid.Row="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                      ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"/>
+        <Border x:Name="FilmBorder" Grid.Row="3" Background="{StaticResource Panel}" Padding="8,6">
+          <ListBox x:Name="Film" SelectionMode="Extended" ItemsPanel="{StaticResource HorizontalPhotos}"
+                   ItemTemplate="{StaticResource Thumbnail}" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                   ScrollViewer.VerticalScrollBarVisibility="Disabled" SelectionChanged="PhotoSelectionChanged"
+                   PreviewMouseLeftButtonDown="PhotoMouseDown" PreviewMouseLeftButtonUp="PhotoMouseUp" PreviewMouseMove="PhotoMouseMove" MouseDoubleClick="PlacePhoto"
+                   AutomationProperties.Name="Bande de photos"/>
+        </Border>
+      </Grid>
+      <DockPanel x:Name="PhotoWorkspace" Visibility="Collapsed" Background="{StaticResource Work}">
+        <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="12,10">
+          <StackPanel Orientation="Horizontal">
+            <TextBox x:Name="Filter" Width="180" ToolTip="Filtrer par nom, appareil ou objectif" TextChanged="PhotoFilterChanged"
+                     AutomationProperties.Name="Rechercher des photos"/>
+            <ComboBox x:Name="SortChoice" Width="124" Margin="7,0" SelectionChanged="PhotoFilterChanged" AutomationProperties.Name="Trier les photos"/>
+            <CheckBox x:Name="FavoritesOnly" Content="Favoris" VerticalAlignment="Center" Click="PhotoFilterChanged" Margin="2,0,9,0"/>
+            <Button Content="Dossier…" Click="ActionClick" Tag="importFolder"/>
+            <Button Content="Coller" Click="ActionClick" Tag="paste" Margin="5,0,0,0"/>
+          </StackPanel>
+        </Border>
+        <ListBox x:Name="PhotoWall" Margin="9" SelectionMode="Extended" ItemsPanel="{StaticResource PhotoWall}"
+                 ItemTemplate="{StaticResource WallThumbnail}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionChanged="PhotoSelectionChanged"
+                 PreviewMouseLeftButtonDown="PhotoMouseDown" PreviewMouseLeftButtonUp="PhotoMouseUp" PreviewMouseMove="PhotoMouseMove" MouseDoubleClick="PlacePhoto"
+                 AutomationProperties.Name="Bibliothèque de photos"/>
+      </DockPanel>
+      <GridSplitter x:Name="InspectorSplitter" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"/>
+      <Border x:Name="InspectorBorder" Grid.Column="2" Background="{StaticResource Panel}">
+        <DockPanel>
+          <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="9,8">
+            <StackPanel Orientation="Horizontal">
+              <Button Content="Page" Tag="panelPage" Click="ActionClick" Padding="8,4"/>
+              <Button Content="Zone" Tag="panelCell" Click="ActionClick" Padding="8,4" Margin="4,0"/>
+              <Button Content="Photo" Tag="panelPhoto" Click="ActionClick" Padding="8,4"/>
+            </StackPanel>
+          </Border>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="Inspector" Margin="12,10"/>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+      <Border x:Name="EmptyLibrary" Grid.Column="0" Visibility="Collapsed" Background="#212121" Padding="28"
+              HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="6">
+        <StackPanel>
+          <TextBlock Text="Aucune photo" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+          <Button Content="Importer des photos…" Click="ActionClick" Tag="import" Style="{StaticResource Primary}" Margin="0,13,0,0"/>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </DockPanel>
+</Window>
