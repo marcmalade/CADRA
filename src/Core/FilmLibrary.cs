@@ -42,6 +42,10 @@ public static class FilmLibrary
         new("Télémétrique", "Optique", 11,0,2,-2,15,1.2,50,4,15,17,13,16,-4),
         new("Moyen format", "Optique", -10,-3,4,0,9,.85,44,4,29,4,4,7,5),
         new("Portrait diffus", "Optique", -15,-7,6,2,13,1.05,44,15,32,-14,13,3,6),
-        new("Reportage contrasté", "Optique", 22,3,-3,0,20,1.4,59,6,12,20,11,18,-10)
+        new("Reportage contrasté", "Optique", 22,3,-3,0,20,1.4,59,6,12,20,11,18,-10),
+        new("Instantané crème", "Instantané", -18,-11,21,3,15,1.45,42,23,37,-16,19,2,12),
+        new("Instantané bleu-vert", "Instantané", 7,-14,-21,-14,27,1.75,63,16,29,-4,24,6,8),
+        new("Bi-objectif carré", "Optique", -6,-8,6,1,12,1.1,46,12,27,-2,25,5,8),
+        new("Télémétrique noir et blanc", "Noir et blanc", 24,0,0,0,18,1.15,61,3,18,22,12,19,-12,100)
     ];
 }

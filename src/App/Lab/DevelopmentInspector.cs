@@ -421,7 +421,9 @@ public partial class MainWindow
             Curves = section == DevelopmentSection.Light ? source.Curves : result.Curves,
             Lut = section == DevelopmentSection.Lut ? source.Lut : result.Lut,
             Film = section == DevelopmentSection.Film ? source.Film : result.Film,
-            Mask = section == DevelopmentSection.Mask ? source.Mask : result.Mask
+            Mask = section == DevelopmentSection.Mask ? source.Mask : result.Mask,
+            Creative = section == DevelopmentSection.Effects ? source.Creative : result.Creative,
+            Artwork = section == DevelopmentSection.Effects ? source.Artwork : result.Artwork
         };
     }
 }

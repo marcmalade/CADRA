@@ -26,7 +26,7 @@
       </Grid>
     </DataTemplate>
   </Window.Resources>
-  <DockPanel LastChildFill="True">
+  <DockPanel x:Name="WorkspaceChrome" LastChildFill="True">
     <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
       <Menu x:Name="MainMenu" Height="29"/>
     </Border>
@@ -36,6 +36,7 @@
           <Button x:Name="ComposeTab" Content="COMPOSER" Click="ActionClick" Tag="composer" Margin="0,0,4,0"/>
           <Button x:Name="PhotosTab" Content="PHOTOS" Click="ActionClick" Tag="photos"/>
           <Button x:Name="DevelopTab" Content="AJUSTER" Click="ActionClick" Tag="lab" Margin="4,0,0,0"/>
+          <Button x:Name="PrintTab" Content="IMPRIMER" Click="ActionClick" Tag="print" Margin="4,0,0,0"/>
           <Border Width="1" Margin="13,2" Background="{StaticResource Line}"/>
           <Button Content="Importer…" Style="{StaticResource Primary}" Click="ActionClick" Tag="import" ToolTip="Importer des photos · Ctrl+I"/>
           <Button Content="Grille…" Click="ActionClick" Tag="grid" Margin="5,0,0,0"/>
@@ -119,15 +120,18 @@
       <DockPanel x:Name="LabWorkspace" Visibility="Collapsed" Background="{StaticResource Work}">
         <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,6">
           <DockPanel>
-            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+            <TextBlock x:Name="LabTitle" DockPanel.Dock="Right" MaxWidth="160" HorizontalAlignment="Right" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" Margin="8,0,0,0" Foreground="{StaticResource Muted}"/>
+            <WrapPanel Orientation="Horizontal">
               <Button Content="AUTO NATURAL" Tag="autoNatural" Click="ActionClick" Style="{StaticResource Primary}"/>
               <Button Content="AUTO…" Tag="autoOptions" Click="ActionClick" Margin="4,0,0,0"/>
               <Button Content="LUTs…" Tag="lutLibrary" Click="ActionClick" Margin="10,0,0,0"/>
               <Button Content="Argentique…" Tag="films" Click="ActionClick" Margin="4,0,0,0"/>
               <Button Content="Presets…" Tag="presets" Click="ActionClick" Margin="4,0,0,0"/>
-            </StackPanel>
-            <TextBlock x:Name="LabTitle" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                       Margin="8,0,0,0" Foreground="{StaticResource Muted}"/>
+              <Button Content="Effets…" Tag="creativeEffects" Click="ActionClick" Margin="7,0,0,0"/>
+              <Button Content="Dessin…" Tag="artwork" Click="ActionClick" Margin="4,0,0,0"/>
+              <Button x:Name="ReturnToPrint" Content="Retour à l’impression" Tag="print" Click="ActionClick" Margin="7,0,0,0" Visibility="Collapsed"/>
+            </WrapPanel>
           </DockPanel>
         </Border>
         <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="10,6">
@@ -138,8 +142,8 @@
               <Button x:Name="CompareSeparator" Content="Séparateur" Tag="compareSplit" Click="ActionClick" Padding="7,4" Margin="4,0,0,0"/>
               <Button x:Name="OriginalHold" Content="Original" Margin="6,0" ToolTip="Maintenir pour afficher l’original"
                       PreviewMouseLeftButtonDown="HoldOriginal" PreviewMouseLeftButtonUp="ReleaseOriginal" LostMouseCapture="ReleaseOriginal"/>
-              <Slider x:Name="CompareSplit" Width="125" Minimum="0" Maximum="100" Value="50" VerticalAlignment="Center"
-                      ValueChanged="CompareChanged" AutomationProperties.Name="Séparateur avant/après"/>
+              <Button x:Name="CompareSwap" Content="Inverser les côtés" Tag="compareSwap" Click="ActionClick"
+                      Visibility="Collapsed" Padding="7,4"/>
             </StackPanel>
             <TextBlock x:Name="LabStatus" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}"
                        TextTrimming="CharacterEllipsis"/>
@@ -147,9 +151,31 @@
         </Border>
         <Grid x:Name="LabImages" ClipToBounds="True" Margin="12" SizeChanged="CompareChanged">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-          <Image x:Name="LabOriginal" Stretch="Uniform" Margin="3"/>
+          <Image x:Name="LabOriginal" Stretch="Uniform" Margin="3" SizeChanged="CompareChanged"/>
           <Image x:Name="LabResult" Grid.Column="1" Stretch="Uniform" Margin="3" SizeChanged="CompareChanged"/>
-          <Border x:Name="LabDivider" Grid.ColumnSpan="2" Width="1" HorizontalAlignment="Left" Background="#EDEDED" Visibility="Collapsed"/>
+          <Canvas x:Name="LabDivider" Grid.ColumnSpan="2" Visibility="Collapsed">
+            <Thumb x:Name="CompareHandle" Width="30" Cursor="SizeWE" Focusable="True" DragDelta="MoveComparison"
+                   PreviewKeyDown="ComparisonKey" AutomationProperties.Name="Déplacer la séparation avant/après"
+                   ToolTip="Glisser pour comparer · Flèches gauche et droite au clavier">
+              <Thumb.Template>
+                <ControlTemplate TargetType="Thumb">
+                  <Grid Background="Transparent">
+                    <Border Width="3" HorizontalAlignment="Center" Background="#AA000000"/>
+                    <Border Width="1" HorizontalAlignment="Center" Background="White"/>
+                    <Border x:Name="Grip" Background="#252525" BorderBrush="White" BorderThickness="1"
+                            CornerRadius="9" Width="28" Height="28" VerticalAlignment="Center">
+                      <TextBlock Text="‹ ›" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                  </Grid>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsKeyboardFocused" Value="True">
+                      <Setter TargetName="Grip" Property="BorderThickness" Value="2"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Thumb.Template>
+            </Thumb>
+          </Canvas>
           <TextBlock x:Name="LabEmpty" Grid.ColumnSpan="2" Text="Sélectionnez une photo" Foreground="{StaticResource Muted}"
                      HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="17"/>
         </Grid>
@@ -171,6 +197,64 @@
           </ScrollViewer>
         </DockPanel>
       </Border>
+      <Grid x:Name="PrintWorkspace" Grid.ColumnSpan="3" Visibility="Collapsed" Background="{StaticResource Work}">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="290"/></Grid.ColumnDefinitions>
+        <DockPanel>
+          <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="9,5">
+            <DockPanel>
+              <StackPanel x:Name="PrintZoomControls" DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="−" Tag="printZoomOut" Click="ActionClick" AutomationProperties.Name="Réduire le zoom"/>
+                <Button Content="Ajuster" Tag="printFit" Click="ActionClick" Margin="4,0"/>
+                <Button Content="+" Tag="printZoomIn" Click="ActionClick" AutomationProperties.Name="Agrandir le zoom"/>
+                <Button Content="1:1" Tag="printActual" Click="ActionClick" Margin="4,0" ToolTip="Taille écran d’après les DPI Windows et l’étalonnage écran"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <Button Content="‹" Tag="printPrev" Click="ActionClick" AutomationProperties.Name="Page précédente"/>
+                <ComboBox x:Name="PrintPageChoice" MinWidth="106" Margin="4,0" SelectionChanged="SelectPrintPage" AutomationProperties.Name="Page de l’aperçu"/>
+                <Button Content="›" Tag="printNext" Click="ActionClick" AutomationProperties.Name="Page suivante"/>
+                <Button x:Name="PrintOverviewButton" Content="Toutes les pages" Tag="printOverview" Click="ActionClick" Margin="5,0,0,0"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <ScrollViewer x:Name="PrintScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                        SizeChanged="SizePrintPreview" Background="{StaticResource Work}" Padding="12">
+            <Grid>
+              <Image x:Name="PrintPreviewImage" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Stretch="Fill" Cursor="Hand" MouseLeftButtonDown="EditPrintPhoto" AutomationProperties.Name="Aperçu de la feuille imprimée"/>
+              <ItemsControl x:Name="PrintTiles" Visibility="Collapsed">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Button Tag="{Binding Index}" Click="PrintTileClick" Padding="8" Margin="3">
+                      <StackPanel>
+                        <Image Source="{Binding Image}" Width="140" Height="173" Stretch="Uniform"/>
+                        <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                      </StackPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Grid>
+          </ScrollViewer>
+        </DockPanel>
+        <Border Grid.Column="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0">
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="14">
+              <TextBlock Text="Impression" FontSize="19" FontWeight="SemiBold"/>
+              <TextBlock x:Name="PrintSummary" Margin="0,10" TextWrapping="Wrap"/>
+              <Button Content="Imprimante et papier…" Tag="printSetup" Click="ActionClick"/>
+              <Button Content="Imprimer les pages…" Tag="printSend" Click="ActionClick" Style="{StaticResource Primary}" Margin="0,7"/>
+              <CheckBox x:Name="PrintGuides" Content="Afficher la zone imprimable" IsChecked="True" Margin="0,7" Click="PrintGuidesChanged"/>
+              <TextBlock x:Name="PrintWarnings" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,5,0,10"/>
+              <Button Content="Recadrer la photo sélectionnée…" Tag="printCrop" Click="ActionClick" Margin="0,4"/>
+              <Button Content="Épreuve ICC…" Tag="proof" Click="ActionClick" Margin="0,4"/>
+              <Button Content="Calibrer…" Tag="printCalibrate" Click="ActionClick" Margin="0,4"/>
+              <Button Content="Travaux Windows…" Tag="printJobs" Click="ActionClick" Margin="0,4"/>
+              <Button Content="Exporter…" Tag="export" Click="ActionClick" Margin="0,4"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+      </Grid>
       <Border x:Name="EmptyLibrary" Grid.Column="0" Visibility="Collapsed" Background="#212121" Padding="28"
               HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="6">
         <StackPanel>

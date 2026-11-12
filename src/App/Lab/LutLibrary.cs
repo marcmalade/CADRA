@@ -93,6 +93,7 @@ public sealed class LutLibrary(string data)
             if (File.Exists(selection))
             {
                 using var json = JsonDocument.Parse(File.ReadAllBytes(selection));
+                var curated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var row in json.RootElement.GetProperty("selected").EnumerateArray().Take(50))
                 {
                     var name = row.GetProperty("file").GetString() ?? "";
@@ -101,8 +102,13 @@ public sealed class LutLibrary(string data)
                     var relative = row.TryGetProperty("relative_path", out var p) ? p.GetString() ?? name : name;
                     var full = Path.GetFullPath(relative, shared);
                     if (!full.StartsWith(shared + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
-                    Add(full, category, row.GetProperty("sha256").GetString(), family);
+                    var hash = row.GetProperty("sha256").GetString() ?? "";
+                    curated.Add(hash);
+                    Add(full, category, hash, family);
                 }
+                foreach (var entry in entries.Values.Where(e => e.Origin?.StartsWith(shared + Path.DirectorySeparatorChar,
+                             StringComparison.OrdinalIgnoreCase) == true && !curated.Contains(e.Source.Id)).ToArray())
+                    entries[entry.Source.Id] = entry with { Category = "Archivées" };
             }
         }
         catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException)

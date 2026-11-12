@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows.Media.Imaging;
 using Cadra.Core;
+using Cadra.Output;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -8,7 +9,12 @@ namespace Cadra;
 
 public sealed record Preferences(int AutosaveSeconds = 45, int HistoryDepth = 60,
     double InspectorWidth = 274, double FilmHeight = 122, bool Inspector = true, bool Film = true,
-    ViewOptions? View = null, string[]? Recent = null, bool DisplayIcc = false, string? ProofIcc = null);
+    ViewOptions? View = null, string[]? Recent = null, bool DisplayIcc = false, string? ProofIcc = null,
+    string? DefaultPrinter = null, Dictionary<string, PrintCalibration>? Calibrations = null, double ScreenScale = 1,
+    string? InitialFolder = null, bool ReopenRecent = false, int RecentLimit = 12,
+    double InterfaceScale = 1, int PrintDpi = 300, Dictionary<string, WorkspacePreset>? Workspaces = null);
+
+public sealed record WorkspacePreset(ViewOptions View, bool Inspector, bool Film, double InspectorWidth, double FilmHeight);
 
 public sealed class Workspace : ObservableObject
 {

@@ -19,6 +19,7 @@ internal static partial class Program
     public static int Main(string[] args)
     {
         if (args.Contains("--printers")) return Printers();
+        if (args.Contains("--hp-media")) return HpMedia();
         if (args.FirstOrDefault() == "--references") return References(args);
         var root = Path.GetFullPath(args.FirstOrDefault() ?? Path.Combine("artifacts", "qa"));
         Directory.CreateDirectory(root);
@@ -248,7 +249,11 @@ internal static partial class Program
             File.WriteAllText(mask, """<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50"/></svg>""");
             Throws<InvalidDataException>(() => Imaging.ReadMask(mask, new Frame()));
         });
-        if (project is not null && photos.Length == 100) Phase2(root, photos, project);
+        if (project is not null && photos.Length == 100)
+        {
+            Phase2(root, photos, project);
+            Phase3(root, photos);
+        }
         Console.WriteLine($"{_passed} réussi(s), {_failed} en échec.");
         return _failed == 0 ? 0 : 1;
     }

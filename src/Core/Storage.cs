@@ -12,7 +12,7 @@ public sealed record Asset(string Entry, string Hash, long Length);
 
 public sealed class ProjectStore(string cache)
 {
-    private const int Version = 2;
+    private const int Version = 3;
     private const long MaxLut = 128L * 1024 * 1024;
     private const long MaxJson = 64 * 1024 * 1024;
     private const long MaxAsset = 1L * 1024 * 1024 * 1024;

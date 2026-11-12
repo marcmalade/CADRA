@@ -74,6 +74,7 @@ public partial class MainWindow : Window
         SortChoice.SelectedIndex = 0;
         try { if (File.Exists(SettingsPath)) _prefs = ProjectStore.ReadJson<Preferences>(SettingsPath); }
         catch (Exception e) { Notice("Préférences illisibles · " + e.Message); }
+        ApplyInterfaceScale();
         InspectorColumn.Width = new(Math.Clamp(_prefs.InspectorWidth, 210, 430));
         FilmRow.Height = new(Math.Clamp(_prefs.FilmHeight, 70, 260));
         Sheet.View = _prefs.View is { GridStep: > 0 } view ? view : new();
@@ -137,15 +138,17 @@ public partial class MainWindow : Window
             ("Enregistrer", "save", "Ctrl+S"), ("Enregistrer sous…", "saveAs", "Ctrl+Maj+S"),
             ("Enregistrer une copie…", "copy", null), ("Enregistrer une copie portable…", "portable", null),
             ("", "-", null), ("Importer photos…", "import", "Ctrl+I"), ("Importer dossier…", "importFolder", null),
-            ("Relocaliser les photos…", "relink", null), ("Exporter la page en PNG…", "export", null),
-            ("Imprimer la page…", "print", "Ctrl+P"), ("", "-", null), ("Fermer le projet", "close", null), ("Quitter", "exit", null));
+            ("Relocaliser les photos…", "relink", null), ("Exporter les planches…", "export", null),
+            ("Préparer l’impression…", "print", "Ctrl+P"), ("", "-", null), ("Fermer le projet", "close", null), ("Quitter", "exit", null));
         Menu("_Édition", ("Annuler", "undo", "Ctrl+Z"), ("Rétablir", "redo", "Ctrl+Y"),
-            ("Copier", "copyCell", "Ctrl+C"), ("Coller", "paste", "Ctrl+V"), ("Tout sélectionner", "all", "Ctrl+A"),
+            ("Couper la zone", "cutCell", "Ctrl+X"), ("Copier", "copyCell", "Ctrl+C"), ("Coller", "paste", "Ctrl+V"),
+            ("Dupliquer", "duplicate", "Ctrl+D"), ("Tout sélectionner", "all", "Ctrl+A"),
             ("Désélectionner", "none", "Échap"), ("Préférences…", "preferences", null));
         Menu("_Affichage", ("Ajuster à la fenêtre", "fit", null), ("Zoom avant", "zoomIn", null), ("Zoom arrière", "zoomOut", null),
             ("Plein écran", "fullscreen", "F11"), ("Aperçu propre", "clean", null), ("Toutes les pages", "overview", null),
             ("Règles", "rulers", null), ("Grille", "showGrid", null), ("Guides et sécurité", "guides", null),
-            ("Zone imprimable", "printable", null), ("Magnétisme", "snap", null), ("Bande de photos", "film", null), ("Inspecteur", "inspector", null));
+            ("Zone imprimable", "printable", null), ("Magnétisme", "snap", null), ("Bande de photos", "film", null), ("Inspecteur", "inspector", null),
+            ("Comparaison côte à côte", "compareSide", null), ("Comparaison par séparateur", "compareSplit", null), ("Espaces de travail…", "workspacePreset", null));
         Menu("_Photos", ("Bibliothèque", "photos", null), ("Importer…", "import", null), ("Placer la sélection", "place", null),
             ("Nom et répétitions…", "photoInfo", null), ("Rotation", "rotatePhoto", null), ("Favoris", "favorite", null),
             ("Dupliquer", "dupPhoto", null), ("Avancer dans l’ordre", "photoUp", null), ("Reculer dans l’ordre", "photoDown", null),
@@ -159,14 +162,17 @@ public partial class MainWindow : Window
         Menu("_Réglages", ("Développer la photo", "lab", null), ("AUTO NATURAL", "autoNatural", null),
             ("AUTO sur une sélection…", "autoOptions", null), ("Bibliothèque de LUTs…", "lutLibrary", null),
             ("Simulations argentiques…", "films", null), ("Presets…", "presets", null), ("Courbes…", "curves", null),
+            ("Effets créatifs…", "creativeEffects", null), ("Atelier de dessin…", "artwork", null),
             ("Copier le développement…", "copyDev", null), ("Coller le développement…", "pasteDev", null),
             ("Profil ICC d’épreuve…", "proof", null), ("Placement…", "placement", null), ("Cadre et masque…", "frame", null),
             ("Copier le placement", "copyPlacement", null), ("Coller le placement", "pastePlacement", null),
             ("Copier le cadre", "copyFrame", null), ("Coller le cadre", "pasteFrame", null));
-        Menu("_Impression", ("Format, marges et repères…", "paper", null), ("Aperçu propre", "clean", null), ("Imprimer la page…", "print", null));
+        Menu("_Impression", ("Préparer l’impression…", "print", "Ctrl+P"), ("Format, marges et repères…", "paper", null),
+            ("Exporter les planches…", "export", null));
         Menu("_Extensions", ("Gestionnaire…", "plugins", null), ("Éditeur externe…", "externalEditor", null),
             ("Réimporter la version externe", "externalReturn", null), ("Importer un preset XMP…", "xmp", null));
-        Menu("_Aide", ("Démarrage et raccourcis", "help", null), ("À propos et crédits", "credits", null));
+        Menu("_Aide", ("Démarrage et raccourcis", "help", null), ("Diagnostic et journal…", "diagnostic", null),
+            ("À propos et crédits", "credits", null));
     }
 
     private MenuItem Entry(string caption, string action, string? shortcut = null)
@@ -196,10 +202,13 @@ public partial class MainWindow : Window
                 (Key.N, true) => "new", (Key.O, true) => "open", (Key.S, true) => shift ? "saveAs" : "save",
                 (Key.I, true) => "import", (Key.P, true) => "print", (Key.Z, true) when !text => shift ? "redo" : "undo",
                 (Key.Y, true) when !text => "redo", (Key.C, true) when !text => "copyCell",
+                (Key.X, true) when !text && !_inLab && !_inPrint && !_showPhotos => "cutCell",
+                (Key.D, true) when !text => "duplicate",
                 (Key.V, true) when !text => "paste", (Key.A, true) when !text => "all",
                 (Key.Delete, false) when !text => _showPhotos ? "removePhoto" : "clearPhoto",
                 (Key.Escape, false) => "none", (Key.F11, false) => "fullscreen",
-                (Key.PageUp, false) when !text => "prev", (Key.PageDown, false) when !text => "next",
+                (Key.PageUp, false) when !text => _inPrint ? "printPrev" : "prev",
+                (Key.PageDown, false) when !text => _inPrint ? "printNext" : "next",
                 _ => null
             };
             if (action is not null) { e.Handled = true; await RunAsync(() => Act(action)); }
@@ -227,11 +236,12 @@ public partial class MainWindow : Window
     private async Task Act(string action)
     {
         CommitDraft();
+        if (await PrintAction(action)) return;
         if (await LabAction(action)) return;
         switch (action)
         {
             case "new": case "close":
-                if (await CanLeave()) { ClearRecovery(); _vm.Open(Project.New(), null, _prefs.HistoryDepth); Notice("Nouveau projet"); }
+                if (await CanLeave()) { ClearRecovery(); ResetPrintSession(); _vm.Open(Project.New(), null, _prefs.HistoryDepth); Notice("Nouveau projet"); }
                 break;
             case "open":
                 var file = OpenFile("Projet CADRA|*.cadra");
@@ -243,29 +253,34 @@ public partial class MainWindow : Window
             case "portable": await Save(true, true, true); break;
             case "exit": Close(); break;
             case "import":
-                var picker = new OpenFileDialog { Multiselect = true, Filter = "Photos|" +
+                var picker = new OpenFileDialog { Multiselect = true, InitialDirectory = InitialFolder, Filter = "Photos|" +
                     string.Join(';', Imaging.Extensions.Select(x => "*" + x)) + "|Tous les fichiers|*.*" };
                 if (picker.ShowDialog(this) == true) await Import(picker.FileNames);
                 break;
             case "importFolder":
-                var folder = new OpenFolderDialog { Title = "Importer un dossier de photos" };
+                var folder = new OpenFolderDialog { Title = "Importer un dossier de photos", InitialDirectory = InitialFolder };
                 if (folder.ShowDialog(this) == true) await Import(Expand([folder.FolderName]));
                 break;
             case "paste": await Paste(); break;
             case "relink": await Relink(); break;
             case "export": await Export(); break;
-            case "print": await Print(); break;
             case "undo": if (_vm.Undo.CanExecute(null)) _vm.Undo.Execute(null); break;
             case "redo": if (_vm.Redo.CanExecute(null)) _vm.Redo.Execute(null); break;
             case "copyCell": CopyCell(); break;
+            case "cutCell":
+                if (_vm.Cells.Count != 1) throw new InvalidOperationException("Sélectionnez une seule zone à couper.");
+                if (Locked(_vm.Page, Chosen())) throw new InvalidOperationException("Cette zone est verrouillée.");
+                CopyCell(); DeleteCells(); break;
+            case "duplicate": if (_showPhotos) DuplicatePhotos(); else DuplicateCell(); break;
             case "all":
                 if (_showPhotos) PhotoWall.SelectAll();
                 else { _vm.Cells.UnionWith(Geometry.Cells(_vm.Page).Select(x => x.Id)); _panel = "Zone"; Refresh(); }
                 break;
             case "none": _vm.Cells.Clear(); _selected.Clear(); RefreshPhotos(true); Refresh(); break;
             case "preferences": SettingsDialog(); break;
-            case "photos": _inLab = false; _showPhotos = true; _panel = "Photo"; Refresh(); break;
-            case "composer": _inLab = false; _showPhotos = false; _panel = "Page"; Refresh(); break;
+            case "workspacePreset": WorkspaceProfiles(); break;
+            case "photos": _inPrint = _inLab = _fromPrint = false; _showPhotos = true; _panel = "Photo"; Refresh(); break;
+            case "composer": _inPrint = _inLab = _fromPrint = false; _showPhotos = false; _panel = "Page"; Refresh(); break;
             case "panelPage": _inLab = false; _showPhotos = false; _panel = "Page"; Refresh(); break;
             case "panelCell": _inLab = false; _showPhotos = false; _panel = "Zone"; Refresh(); break;
             case "panelPhoto": _panel = "Photo"; Refresh(); break;
@@ -328,6 +343,7 @@ public partial class MainWindow : Window
             case "photoUp": ReorderPhotos(-1); break;
             case "photoDown": ReorderPhotos(1); break;
             case "help": Help(); break;
+            case "diagnostic": Diagnostic(); break;
             case "credits": Credits(); break;
         }
     }
@@ -354,6 +370,7 @@ public partial class MainWindow : Window
 
     private void Error(Exception e)
     {
+        WriteDiagnostic(e);
         var message = e is NotSupportedException ? "Codec ou format non pris en charge. " + e.Message : e.Message;
         Notice(message);
         MessageBox.Show(this, message, "CADRA", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -364,13 +381,13 @@ public partial class MainWindow : Window
         MessageBoxImage.Question) == MessageBoxResult.Yes;
     private string? OpenFile(string filter)
     {
-        var dialog = new OpenFileDialog { Filter = filter };
+        var dialog = new OpenFileDialog { Filter = filter, InitialDirectory = InitialFolder };
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
     private string? SaveFile(string filter, string fileName)
     {
-        var dialog = new SaveFileDialog { Filter = filter, FileName = fileName, AddExtension = true };
+        var dialog = new SaveFileDialog { Filter = filter, FileName = fileName, AddExtension = true, InitialDirectory = InitialFolder };
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
@@ -381,12 +398,15 @@ public partial class MainWindow : Window
         UndoButton.IsEnabled = _vm.History.CanUndo || _draft is not null;
         RedoButton.IsEnabled = _vm.History.CanRedo && _draft is null;
         Title = $"CADRA — {AppTitle}{(_vm.Dirty ? " *" : "")}";
-        ComposeWorkspace.Visibility = _showPhotos || _inLab ? Visibility.Collapsed : Visibility.Visible;
+        ComposeWorkspace.Visibility = _showPhotos || _inLab || _inPrint ? Visibility.Collapsed : Visibility.Visible;
         LabWorkspace.Visibility = _inLab ? Visibility.Visible : Visibility.Collapsed;
+        PrintWorkspace.Visibility = _inPrint ? Visibility.Visible : Visibility.Collapsed;
+        PrintTab.BorderBrush = (Brush)FindResource(_inPrint ? "Muted" : "Line");
+        ReturnToPrint.Visibility = _fromPrint && _inLab ? Visibility.Visible : Visibility.Collapsed;
         DevelopTab.BorderBrush = (Brush)FindResource(_inLab ? "Muted" : "Line");
-        PhotoWorkspace.Visibility = _showPhotos && !_inLab ? Visibility.Visible : Visibility.Collapsed;
-        EmptyLibrary.Visibility = _showPhotos && !_inLab && _vm.Project.Photos.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-        ComposeTab.BorderBrush = (Brush)FindResource(_showPhotos || _inLab ? "Line" : "Muted");
+        PhotoWorkspace.Visibility = _showPhotos && !_inLab && !_inPrint ? Visibility.Visible : Visibility.Collapsed;
+        EmptyLibrary.Visibility = _showPhotos && !_inLab && !_inPrint && _vm.Project.Photos.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
+        ComposeTab.BorderBrush = (Brush)FindResource(_showPhotos || _inLab || _inPrint ? "Line" : "Muted");
         PhotosTab.BorderBrush = (Brush)FindResource(_showPhotos && !_inLab ? "Muted" : "Line");
         if (PageChoice.Items.Count != _vm.Project.Pages.Length)
             PageChoice.ItemsSource = Enumerable.Range(1, _vm.Project.Pages.Length).Select(i => $"Page {i}").ToArray();
@@ -400,6 +420,7 @@ public partial class MainWindow : Window
         RefreshInspector();
         Sheet.InvalidateVisual();
         RefreshLabPreview();
+        RefreshPrintPreview();
         _sync = false;
         UpdateRecent();
     }

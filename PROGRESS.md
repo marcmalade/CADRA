@@ -16,3 +16,11 @@
 - Archives v2 avec LUTs incorporées, lecture des projets v1, lecture des profils ICC, épreuve dans Ajuster et filtre .NET en processus séparé.
 - Contrôle des couleurs, rendu des références et validation des workflows dans la version autonome.
 - Publication sous `publish/phase2-win-x64`. La phase 3 reste à ouvrir.
+
+## 12 novembre 2026 · Phase 3
+
+- Aperçu d’impression simple et multipage, choix du pilote et du support, contrôles de rognage et de résolution, et réédition des photos depuis l’aperçu.
+- Export PDF multipage, PNG, JPEG et TIFF, profils d’export RVB, fichiers numérotés et mire géométrique par imprimante et format.
+- Poignée de comparaison déplaçable sur la photo, inversion des côtés, effets créatifs et atelier de dessin non destructif.
+- Recherche ciblée dans l’index LUT existant. InstantPhoto ajouté au catalogue de 50 et quatre recettes argentiques originales ajoutées.
+- Publication Windows autonome sous `publish/phase3-win-x64`.

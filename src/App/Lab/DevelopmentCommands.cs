@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -18,6 +19,8 @@ public partial class MainWindow
 {
     private bool _inLab;
     private int _compareMode;
+    private double _comparePosition = .5;
+    private bool _compareSwapped;
     private DevelopTarget? _labAnchor;
     private DevelopScope _developScope;
     private DevelopSettings? _draft;
@@ -78,6 +81,7 @@ public partial class MainWindow
         _compareVariant = null;
         _panel = "Dev";
         _inLab = enlarged || _inLab;
+        if (_inLab && _inPrint) { _fromPrint = true; _inPrint = false; }
         if (!_prefs.Inspector) SetInspector(true);
         Refresh();
     }
@@ -166,11 +170,14 @@ public partial class MainWindow
             case "compareAfter": SetCompareMode(0); break;
             case "compareSide": SetCompareMode(1); break;
             case "compareSplit": SetCompareMode(2); break;
+            case "compareSwap": _compareSwapped = !_compareSwapped; CompareChanged(this, new RoutedEventArgs()); break;
             case "developHere": OpenDevelopment(false); break;
             case "autoNatural": await ApplyAuto(AutoMode.Natural, true, [EnsureTarget()]); break;
             case "autoOptions": await AutoDialog(); break;
             case "lutLibrary": await ShowLutLibrary(); break;
             case "films": FilmDialog(); break;
+            case "creativeEffects": await CreativeDialog(); break;
+            case "artwork": await ArtworkDialog(); break;
             case "presets": await PresetDialog(); break;
             case "curves": CurveDialog(); break;
             case "variants": VariantDialog(); break;
@@ -235,8 +242,8 @@ public partial class MainWindow
                     LinearCodec.Decode(photo, 1440, cancel);
                 var result = DevelopEngine.Apply(input, recipe, cancel);
                 using var original = LinearCodec.Encode(input, cancel);
-                using var variant = compare is null ? null : LinearCodec.Encode(DevelopEngine.Apply(input, beforeRecipe, cancel), cancel);
-                using var after = LinearCodec.Encode(result, cancel);
+                using var variant = compare is null ? null : DevelopEngine.Encode(DevelopEngine.Apply(input, beforeRecipe, cancel), beforeRecipe, cancel);
+                using var after = DevelopEngine.Encode(result, recipe, cancel);
                 var unchanged = LabBitmap(original, photo.Turns);
                 var old = variant is null ? unchanged : LabBitmap(variant, photo.Turns);
                 var adjusted = LabBitmap(after, photo.Turns);
@@ -292,11 +299,12 @@ public partial class MainWindow
     {
         _compareMode = mode;
         CompareChanged(this, new RoutedEventArgs());
+        if (mode == 2) Dispatcher.InvokeAsync(() => CompareChanged(this, new RoutedEventArgs()), DispatcherPriority.Loaded);
     }
 
     private void CompareChanged(object sender, RoutedEventArgs e)
     {
-        if (LabResult is null || LabDivider is null || CompareSplit is null || CompareAfter is null) return;
+        if (LabResult is null || CompareHandle is null || CompareAfter is null) return;
         var mode = _compareMode;
         var buttons = new[] { CompareAfter, CompareSide, CompareSeparator };
         for (var i = 0; i < buttons.Length; i++) buttons[i].BorderBrush = (Brush)FindResource(mode == i ? "Muted" : "Line");
@@ -308,14 +316,55 @@ public partial class MainWindow
         LabOriginal.Source = _holdOriginal ? _originalPixels : _comparisonPixels;
         LabOriginal.Visibility = side || split || _holdOriginal ? Visibility.Visible : Visibility.Collapsed;
         LabResult.Visibility = _holdOriginal ? Visibility.Collapsed : Visibility.Visible;
-        CompareSplit.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
+        split &= LabResult.Source is not null && LabOriginal.Source is not null && LabResult.IsLoaded;
+        CompareSwap.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
         LabDivider.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
-        var boundary = Math.Max(0, LabImages.ActualWidth) * CompareSplit.Value / 100;
-        var origin = split && LabResult.IsLoaded ? LabResult.TranslatePoint(new Point(0, 0), LabImages).X : 0;
-        var left = Math.Clamp(boundary - origin, 0, LabResult.ActualWidth);
-        LabResult.Clip = split ? new RectangleGeometry(new Rect(left, 0,
-            Math.Max(0, LabResult.ActualWidth - left), Math.Max(0, LabResult.ActualHeight))) : null;
-        LabDivider.Margin = new Thickness(boundary, 0, 0, 0);
+        if (!split)
+        {
+            LabOriginal.Clip = LabResult.Clip = null;
+            return;
+        }
+
+        var origin = LabResult.TranslatePoint(new Point(), LabImages);
+        var boundary = origin.X + LabResult.ActualWidth * _comparePosition;
+        Canvas.SetLeft(CompareHandle, boundary - CompareHandle.Width / 2);
+        Canvas.SetTop(CompareHandle, origin.Y);
+        CompareHandle.Height = LabResult.ActualHeight;
+        CompareHandle.ToolTip = _compareSwapped ? "Après à gauche · Avant à droite" : "Avant à gauche · Après à droite";
+        ClipSide(LabOriginal, !_compareSwapped);
+        ClipSide(LabResult, _compareSwapped);
+
+        void ClipSide(Image image, bool showLeft)
+        {
+            var x = image.TranslatePoint(new Point(), LabImages).X;
+            var edge = Math.Clamp(boundary - x, 0, image.ActualWidth);
+            image.Clip = new RectangleGeometry(new Rect(showLeft ? 0 : edge, 0,
+                showLeft ? edge : image.ActualWidth - edge, image.ActualHeight));
+        }
+    }
+
+    private void MoveComparison(object sender, DragDeltaEventArgs e)
+    {
+        if (LabResult.ActualWidth <= 0) return;
+        _comparePosition = Math.Clamp(Mouse.GetPosition(LabResult).X / LabResult.ActualWidth, 0, 1);
+        CompareChanged(sender, e);
+    }
+
+    private void ComparisonKey(object sender, KeyEventArgs e)
+    {
+        var delta = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? .1 : .02;
+        var position = e.Key switch
+        {
+            Key.Left => _comparePosition - delta,
+            Key.Right => _comparePosition + delta,
+            Key.Home => 0,
+            Key.End => 1,
+            _ => (double?)null
+        };
+        if (position is null) return;
+        _comparePosition = Math.Clamp(position.Value, 0, 1);
+        CompareChanged(sender, e);
+        e.Handled = true;
     }
 
     private void HoldOriginal(object sender, MouseButtonEventArgs e)
@@ -332,6 +381,7 @@ public partial class MainWindow
         _holdOriginal = false;
         OriginalHold.ReleaseMouseCapture();
         CompareChanged(this, e);
+        if (_compareMode == 2) Dispatcher.InvokeAsync(() => CompareChanged(this, new RoutedEventArgs()), DispatcherPriority.Loaded);
     }
 
     private async Task AutoDialog()

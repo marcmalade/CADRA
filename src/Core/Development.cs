@@ -137,7 +137,8 @@ public sealed record DevelopSettings(
     ImmutableDictionary<Parameter, double>? Values = null, ImmutableHashSet<Parameter>? Disabled = null,
     ImmutableDictionary<CurveChannel, ImmutableArray<CurvePoint>>? Curves = null, LutApplication? Lut = null,
     ImmutableHashSet<Parameter>? AutoKeys = null, double AutoAmount = 1, string? AutoLabel = null,
-    string? Film = null, MaskKind? Mask = null, bool Bypass = false)
+    string? Film = null, MaskKind? Mask = null, bool Bypass = false,
+    CreativeLook? Creative = null, ImmutableArray<ArtMark>? Artwork = null)
 {
     public static DevelopSettings Empty { get; } = new();
 
@@ -174,12 +175,16 @@ public sealed record DevelopSettings(
             Curves = section == DevelopmentSection.Light ? null : Curves,
             Film = section == DevelopmentSection.Film ? null : Film,
             Lut = section == DevelopmentSection.Lut ? null : Lut,
-            Mask = section == DevelopmentSection.Mask ? null : Mask
+            Mask = section == DevelopmentSection.Mask ? null : Mask,
+            Creative = section == DevelopmentSection.Effects ? null : Creative,
+            Artwork = section == DevelopmentSection.Effects ? null : Artwork
         };
     }
 
     public void Check()
     {
+        Creative?.Check();
+        if (Artwork is { } artwork) ArtMark.Check(artwork);
         if (!double.IsFinite(AutoAmount) || AutoAmount is < 0 or > 1 ||
             (AutoKeys?.Any(p => Values?.ContainsKey(p) != true) ?? false))
             throw new InvalidDataException("Intensité AUTO invalide.");
@@ -236,24 +241,34 @@ public sealed class ResolvedDevelopment
     public LutApplication? Lut { get; }
     public LutSource? LutAsset { get; }
     public MaskKind Mask { get; }
+    public CreativeLook? Creative { get; }
+    public ImmutableArray<ArtMark> Artwork { get; }
     public string Key { get; }
     public bool Neutral { get; }
+    public bool AdjustsPixels { get; }
     public float this[Parameter p] => _values[(int)p];
 
     internal ResolvedDevelopment(float[] values, Dictionary<CurveChannel, ImmutableArray<CurvePoint>> curves,
-        LutApplication? lut, LutSource? source, MaskKind mask)
+        LutApplication? lut, LutSource? source, MaskKind mask, CreativeLook? creative = null, ImmutableArray<ArtMark> artwork = default)
     {
         _values = values;
         Curves = curves;
         Lut = lut;
         LutAsset = source;
         Mask = mask;
+        Creative = creative is { Neutral: false } ? creative : null;
+        Artwork = artwork.IsDefault ? [] : artwork;
         var changes = Parameters.All.Where(p => (float)p.Neutral != this[p.Id]).ToArray();
-        Neutral = changes.Length == 0 && curves.Values.All(p => p.IsEmpty) && !(lut is { Enabled: true, Strength: > 0 } && source is not null);
+        AdjustsPixels = changes.Length != 0 || curves.Values.Any(p => !p.IsEmpty) ||
+            lut is { Enabled: true, Strength: > 0 } && source is not null || Creative is not null;
+        Neutral = !AdjustsPixels && Artwork.IsEmpty;
         Key = Neutral ? "" : string.Join("|", changes.Select(p => ((int)p.Id) + "=" + this[p.Id].ToString("R", CultureInfo.InvariantCulture))
             .Concat(curves.OrderBy(p => p.Key).Select(k => $"{k.Key}={string.Join(';', k.Value.Select(p => FormattableString.Invariant($"{p.X:R},{p.Y:R}")))}"))
             .Append(lut is { Enabled: true } ? FormattableString.Invariant($"{lut.Id}:{lut.Strength:R}:{lut.Order}") : "")
-            .Append(mask.ToString()));
+            .Append(mask.ToString())
+            .Append(Creative is null ? "" : System.Text.Json.JsonSerializer.Serialize(Creative))
+            .Append(Artwork.IsEmpty ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Artwork)))));
     }
 }
 
@@ -319,6 +334,8 @@ public static class Development
         var curves = new Dictionary<CurveChannel, ImmutableArray<CurvePoint>>();
         LutApplication? lut = null;
         var mask = MaskKind.None;
+        CreativeLook? creative = null;
+        ImmutableArray<ArtMark> artwork = [];
         foreach (var layer in levels)
         {
             if (layer is null || layer.Bypass) continue;
@@ -331,8 +348,10 @@ public static class Development
             foreach (var (channel, points) in layer.Curves ?? []) curves[channel] = points;
             if (layer.Lut is { } next) lut = next;
             if (layer.Mask is { } m) mask = m;
+            if (layer.Creative is { } effect) creative = effect;
+            if (layer.Artwork is { } marks) artwork = marks;
         }
-        return new(result, curves, lut, lut?.Id is { } idLut ? p.Luts?.GetValueOrDefault(idLut) : null, mask);
+        return new(result, curves, lut, lut?.Id is { } idLut ? p.Luts?.GetValueOrDefault(idLut) : null, mask, creative, artwork);
     }
 
     public static IEnumerable<DevelopState> States(Project p)

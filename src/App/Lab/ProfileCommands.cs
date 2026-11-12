@@ -29,7 +29,7 @@ public partial class MainWindow
         var useDisplay = form.Flag("Appliquer le profil Windows de cet écran dans Ajuster", _useDisplayProfile);
         var system = Profiles.MonitorProfile(new WindowInteropHelper(this).Handle);
         if (system is not null) form.Text("Écran · " + Path.GetFileName(system));
-        form.Text("L’épreuve ICC concerne l’aperçu dans Ajuster.");
+        form.Text("L’épreuve ICC s’affiche dans Ajuster et peut être activée dans les paramètres de l’aperçu d’impression.");
         if (!form.Show()) return;
         if (choice.SelectedIndex == 0) _proofProfile = null;
         if (choice.SelectedIndex == 1)
@@ -48,5 +48,6 @@ public partial class MainWindow
         PersistSettings();
         _lastPreview = null;
         RefreshLabPreview();
+        RefreshPrintPreview();
     }
 }

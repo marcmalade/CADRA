@@ -10,12 +10,27 @@ public static partial class DevelopEngine
     public static SKBitmap Render(Photo photo, int edge, ResolvedDevelopment? recipe = null, CancellationToken cancel = default)
     {
         var image = LinearCodec.Decode(photo, edge, cancel);
-        return LinearCodec.Encode(Apply(image, recipe ?? Development.Identity, cancel), cancel);
+        recipe ??= Development.Identity;
+        return Encode(Apply(image, recipe, cancel), recipe, cancel);
+    }
+
+    public static SKBitmap Encode(LinearImage image, ResolvedDevelopment recipe, CancellationToken cancel = default)
+    {
+        var bitmap = LinearCodec.Encode(image, cancel);
+        if (recipe.Artwork.IsEmpty) return bitmap;
+        try
+        {
+            using var source = recipe.Artwork.Any(m => m.Tool == ArtTool.Clone) ? SKImage.FromBitmap(bitmap) : null;
+            using var canvas = new SKCanvas(bitmap);
+            CreativeInk.Draw(canvas, bitmap.Width, bitmap.Height, recipe.Artwork, source, cancel);
+            return bitmap;
+        }
+        catch { bitmap.Dispose(); throw; }
     }
 
     public static LinearImage Apply(LinearImage input, ResolvedDevelopment d, CancellationToken cancel = default)
     {
-        if (d.Neutral) return input;
+        if (!d.AdjustsPixels) return input;
         var original = Warp(input, d, cancel);
         var w = original.Width;
         var h = original.Height;
@@ -47,7 +62,8 @@ public static partial class DevelopEngine
         var green = BuildCurve(d, CurveChannel.Green);
         var blue = BuildCurve(d, CurveChannel.Blue);
         var rgbCurves = red is not null || green is not null || blue is not null;
-        var hsl = Parameters.All.Any(p => p.Section == DevelopmentSection.Hsl && d[p.Id] != (float)p.Neutral);
+        var hsl = d[P.Hue] != 0 || d[P.HslSaturation] != 0 || d[P.HslLightness] != 0 ||
+            Parameters.All.Any(p => p.Section == DevelopmentSection.Hsl && d[p.Id] != (float)p.Neutral);
         var lut = d.Lut is { Enabled: true, Strength: > 0 } && d.LutAsset is not null ? LutCache.Get(d.LutAsset) : null;
         var before = d.Lut?.Order == LutOrder.BeforeCorrection;
         var lutAmount = (float)(d.Lut?.Strength ?? 0);
@@ -129,6 +145,7 @@ public static partial class DevelopEngine
         var grainSize = d[P.FilmGrain] > 0 && film > 0 ? d[P.FilmSize] : d[P.GrainSize];
         var vignette = (d[P.Vignette] * effects + d[P.FilmVignette] * film) / 100;
         var reference = 1500f / Math.Max(w, h) / grainSize;
+        var creative = d.Creative is { } look ? new CreativeGrade(look) : null;
 
         LinearCodec.Rows(h, cancel, y =>
         {
@@ -160,6 +177,7 @@ public static partial class DevelopEngine
                         (.25f + .75f * MathF.Sin(MathF.PI * l));
                     rgb = ReplaceLuminance(rgb, Transfer.Decode(l + value));
                 }
+                if (creative is not null) rgb = creative.Apply(rgb, u, v);
                 if (d.Mask != MaskKind.None)
                 {
                     var a = Mask(d, u, v, Transfer.Encode(Transfer.Luma(Transfer.Rgb(original.Pixels[i]))));

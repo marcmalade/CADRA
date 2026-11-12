@@ -31,3 +31,9 @@ Le logo canonique de Seventh Moon Labs est fourni dans À propos et crédits. L�
 Le manifeste version 2 ajoute les réglages de développement, leurs révisions et variantes, ainsi que les ressources LUT. Chaque LUT référencée est intégrée sous `luts/<sha256>.<extension>`. Les tables sont vérifiées au chargement. Le lecteur accepte aussi la version 1.
 
 `src/Core/Development.cs` décrit les paramètres et la résolution de portée. Le code de traitement dans `src/App/Lab` sépare le décodage colorimétrique, l’analyse, le moteur float32, les opérations spatiales, les parseurs LUT et les adaptateurs. La composition et le PNG utilisent la même recette calculée. Les modifications transitoires sont annulables par geste. Les rendus d’aperçu périmés sont annulés et le cache est borné. L’épreuve ICC concerne le laboratoire. [Chaîne de développement](docs/DEVELOPPEMENT.md)
+
+## Sorties et format version 3
+
+Le format v3 ajoute l’effet créatif et les annotations normalisées de chaque recette. Le lecteur accepte v1 et v2. Les paramètres du document, du groupe, de la source et de l’occurrence utilisent la même résolution de portée. La gomme et le tampon de clonage modifient la recette d’annotation. Le clonage échantillonne la photo développée.
+
+`PageRenderer` compose en millimètres. Les sorties PNG, JPEG et TIFF partagent le rendu raster et le PDF fournit un canevas vectoriel en points. Le plan d’impression transforme les millimètres du document en millimètres du support déclaré, recalcule l’échelle, et applique la zone imprimable et le profil géométrique. L’aperçu et l’impression résolvent les mêmes recettes. Le tirage fixe les paramètres et le projet avant de produire les pages destinées à Windows. [Impression et export](docs/IMPRESSION.md)

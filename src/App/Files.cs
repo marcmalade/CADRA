@@ -1,9 +1,7 @@
 using System.ComponentModel;
 using System.IO;
-using System.Printing;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Cadra.Core;
@@ -23,6 +21,7 @@ public partial class MainWindow
         var project = await Work("Ouverture du projet…", () => _store.Load(path));
         await WaitForCheckpoint();
         ClearRecovery();
+        ResetPrintSession();
         _vm.Open(project, path, _prefs.HistoryDepth);
         AddRecent(path);
         var missing = project.Photos.Count(p => !File.Exists(p.Path));
@@ -64,7 +63,7 @@ public partial class MainWindow
     private void AddRecent(string path)
     {
         _prefs = _prefs with { Recent = [path, .. (_prefs.Recent ?? []).Where(x =>
-            !path.Equals(x, StringComparison.OrdinalIgnoreCase)).Take(11)] };
+            !path.Equals(x, StringComparison.OrdinalIgnoreCase)).Take(Math.Clamp(_prefs.RecentLimit, 1, 30) - 1)] };
         PersistSettings();
         UpdateRecent();
     }
@@ -142,6 +141,7 @@ public partial class MainWindow
             }
             else ClearRecovery();
         }
+        requested ??= _prefs.ReopenRecent ? (_prefs.Recent ?? []).FirstOrDefault(File.Exists) : null;
         if (requested is not null) await RunAsync(() => OpenPath(requested));
     }
 
@@ -297,56 +297,4 @@ public partial class MainWindow
         Notice($"{replacements.Count} photo(s) relocalisée(s) · {missing.Length - replacements.Count} introuvable(s) ou ambiguë(s)");
     }
 
-    private async Task Export()
-    {
-        using var form = new Form(this, "Exporter la page");
-        var resolution = form.Number("Résolution (DPI)", 300);
-        if (!form.Show()) return;
-        var dpi = resolution.Int(72, 1200);
-        var file = SaveFile("Image PNG|*.png", $"{AppTitle} — Page {_vm.Index + 1}");
-        if (file is null) return;
-        var page = _vm.Page;
-        var photos = _vm.Photos;
-        var project = _vm.Project;
-        await Work("Rendu de la page…", () =>
-        {
-            using var raster = PageRenderer.Raster(page, photos, dpi, project);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(Imaging.Wpf(raster, dpi)));
-            ProjectStore.Atomic(file, encoder.Save);
-            return true;
-        });
-        Notice("Page exportée");
-    }
-
-    private async Task Print()
-    {
-        var page = _vm.Page;
-        var photos = _vm.Photos;
-        var project = _vm.Project;
-        var dialog = new PrintDialog();
-        if (dialog.ShowDialog() != true) return;
-        var ticket = dialog.PrintTicket;
-        var margins = PrinterGeometry.Margins(dialog.PrintQueue, ticket, page.Paper);
-        const double dip = 96 / 25.4;
-        var mediaW = page.Paper.Width * dip;
-        var mediaH = page.Paper.Height * dip;
-        var area = page.Paper.Bounds.Inset(margins);
-        if (Geometry.Cells(page).Any(c => !area.Contains(c.Outer)) &&
-            !Confirm("Des cadres dépassent la surface déclarée par le pilote. Imprimer à taille réelle avec rognage ?")) return;
-        if (!Confirm($"Imprimer la page {_vm.Index + 1} à 100 % sur {dialog.PrintQueue.Name} ?")) return;
-        var rendered = await Work("Préparation du tirage…", () =>
-        {
-            using var raster = PageRenderer.Raster(page, photos, 300, project);
-            return Imaging.Wpf(raster, 300);
-        });
-        var printPage = new FixedPage { Width = mediaW, Height = mediaH };
-        printPage.Children.Add(new Image { Source = rendered, Width = page.Paper.Width * dip, Height = page.Paper.Height * dip });
-        var content = new PageContent { Child = printPage };
-        var document = new FixedDocument();
-        document.DocumentPaginator.PageSize = new(mediaW, mediaH);
-        document.Pages.Add(content);
-        dialog.PrintDocument(document.DocumentPaginator, "CADRA — " + AppTitle);
-        Notice("Page transmise à Windows");
-    }
 }

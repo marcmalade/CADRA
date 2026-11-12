@@ -5,7 +5,7 @@ param(
     [switch] $Publish,
     [switch] $NoRestore,
     [string] $Sdk,
-    [string] $Output = 'publish/phase2-win-x64'
+    [string] $Output = 'publish/phase3-win-x64'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,7 +33,7 @@ try {
         Invoke-CadraDotnet restore CADRA.slnx --configfile (Join-Path $projectRoot 'NuGet.Config') '-m:1' '-nr:false'
     }
     Invoke-CadraDotnet build CADRA.slnx -c $Configuration --no-restore '-m:1' '-nr:false' '-p:UseSharedCompilation=false'
-    Invoke-CadraDotnet "tests/bin/$Configuration/net10.0-windows/CADRA.Tests.dll" 'artifacts/qa-phase2'
+    Invoke-CadraDotnet "tests/bin/$Configuration/net10.0-windows/CADRA.Tests.dll" 'artifacts/qa-phase3'
     if ($Publish) {
         if (!$NoRestore) {
             Invoke-CadraDotnet restore src/App/CADRA.csproj --configfile (Join-Path $projectRoot 'NuGet.Config') -r win-x64 '-p:SelfContained=true' '-m:1' '-nr:false'

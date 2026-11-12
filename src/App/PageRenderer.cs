@@ -48,11 +48,12 @@ public static class PageRenderer
 
             if (id is { } key && photos.TryGetValue(key, out var photo))
             {
-                var maxEdge = Math.Max(cell.Inner.W, cell.Inner.H) * Math.Max(1, placement!.Zoom) * pixelsPerMm;
-                var desired = (int)Math.Clamp(Math.Ceiling(maxEdge), 128, 12000);
                 var recipe = develop?.Invoke(cell, photo);
+                var layout = FitPhoto(photo, placement!, cell.Inner, recipe);
+                var maxEdge = Math.Max(layout.Width / layout.Crop.W, layout.Height / layout.Crop.H) * pixelsPerMm;
+                var desired = (int)Math.Clamp(Math.Ceiling(maxEdge), 128, 12000);
                 var bitmap = load(photo, desired, recipe);
-                if (bitmap is not null) DrawPhoto(canvas, photo, bitmap, placement, cell.Inner, inner, recipe);
+                if (bitmap is not null) DrawPhoto(canvas, bitmap, placement!, cell.Inner, inner, layout);
                 else if (view is { Clean: false }) Guide(canvas, cell.Inner, paint, SKColors.DarkGray, pixelsPerMm);
             }
 
@@ -115,7 +116,9 @@ public static class PageRenderer
         canvas.Restore();
     }
 
-    private static void DrawPhoto(SKCanvas canvas, Photo photo, SKBitmap bitmap, Placement placement, Box area, SKPath clip, ResolvedDevelopment? recipe)
+    public readonly record struct PhotoLayout(double Width, double Height, double Angle, Box Crop, double Dpi);
+
+    public static PhotoLayout FitPhoto(Photo photo, Placement placement, Box area, ResolvedDevelopment? recipe)
     {
         var angle = placement.Degrees + 90d * photo.Turns;
         var (physicalW, physicalH) = DevelopEngine.PhotoDimensions(photo.Width, photo.Height, recipe);
@@ -133,8 +136,16 @@ public static class PageRenderer
                 (sin * area.W + cos * area.H) / height),
             _ => Math.Min(area.W / (cos * width + sin * height), area.H / (sin * width + cos * height))
         };
-        width *= scale * placement.Zoom;
-        height *= scale * placement.Zoom;
+        var factor = scale * placement.Zoom;
+        return new(width * factor, height * factor, angle, crop, 25.4 / factor);
+    }
+
+    private static void DrawPhoto(SKCanvas canvas, SKBitmap bitmap, Placement placement, Box area, SKPath clip, PhotoLayout layout)
+    {
+        var (width, height, angle, crop, _) = layout;
+        var radians = angle * Math.PI / 180;
+        var sin = Math.Abs(Math.Sin(radians));
+        var cos = Math.Abs(Math.Cos(radians));
         var spaceX = (area.W - (cos * width + sin * height)) / 2;
         var spaceY = (area.H - (sin * width + cos * height)) / 2;
         var anchorX = placement.Anchor is Anchor.TopLeft or Anchor.Left or Anchor.BottomLeft ? -1 :
@@ -189,13 +200,30 @@ public static class PageRenderer
         if (page.Cuts == Cuts.None) return;
         p.Color = SKColors.Black;
         p.StrokeWidth = .17f;
+        using var dash = page.Cuts == Cuts.Scissors ? SKPathEffect.CreateDash([1.5f, .8f], 0) : null;
+        p.PathEffect = dash;
+        foreach (var line in CutSegments(page, cells))
+            canvas.DrawLine((float)line.X1, (float)line.Y1, (float)line.X2, (float)line.Y2, p);
+        p.PathEffect = null;
+    }
+
+    public readonly record struct CutLine(double X1, double Y1, double X2, double Y2)
+    {
+        public Box Bounds => new(Math.Min(X1, X2) - .085, Math.Min(Y1, Y2) - .085,
+            Math.Abs(X2 - X1) + .17, Math.Abs(Y2 - Y1) + .17);
+    }
+
+    public static IReadOnlyList<CutLine> CutSegments(Page page, IEnumerable<Cell> cells)
+    {
+        List<CutLine> lines = [];
+        if (page.Cuts == Cuts.None) return lines;
         var boxes = cells.Select(c => c.Outer).ToArray();
         void Line(double x1, double y1, double x2, double y2)
         {
             // A mark must not cross any photo or frame.
             var mark = new Box(Math.Min(x1, x2) - .02, Math.Min(y1, y2) - .02,
                 Math.Abs(x2 - x1) + .04, Math.Abs(y2 - y1) + .04);
-            if (!boxes.Any(mark.Overlaps)) canvas.DrawLine((float)x1, (float)y1, (float)x2, (float)y2, p);
+            if (!boxes.Any(mark.Overlaps)) lines.Add(new(x1, y1, x2, y2));
         }
         if (page.Cuts == Cuts.Cutter)
         {
@@ -211,20 +239,17 @@ public static class PageRenderer
                 Line(0, y, Math.Max(0, boxes.Min(b => b.X) - .15), y);
                 Line(Math.Min(page.Paper.Width, boxes.Max(b => b.Right) + .15), y, page.Paper.Width, y);
             }
-            return;
+            return lines;
         }
         foreach (var b in boxes)
         {
             if (page.Cuts == Cuts.Scissors)
             {
-                using var dash = SKPathEffect.CreateDash([1.5f, .8f], 0);
-                p.PathEffect = dash;
                 var pad = Math.Max(.12, Math.Min(1, Math.Min(page.GutterX, page.GutterY) / 3));
                 Line(b.X - pad, b.Y - pad, b.Right + pad, b.Y - pad);
                 Line(b.X - pad, b.Bottom + pad, b.Right + pad, b.Bottom + pad);
                 Line(b.X - pad, b.Y - pad, b.X - pad, b.Bottom + pad);
                 Line(b.Right + pad, b.Y - pad, b.Right + pad, b.Bottom + pad);
-                p.PathEffect = null;
                 continue;
             }
             var dx = Math.Clamp(page.GutterX / 2 - .2, .4, 3);
@@ -240,9 +265,11 @@ public static class PageRenderer
                 Line(x, b.Bottom + .15, x, b.Bottom + dy);
             }
         }
+        return lines;
     }
 
-    public static SKBitmap Raster(Page page, IReadOnlyDictionary<Guid, Photo> photos, int dpi, Project? project = null)
+    public static SKBitmap Raster(Page page, IReadOnlyDictionary<Guid, Photo> photos, int dpi, Project? project = null,
+        CancellationToken cancel = default)
     {
         var ppm = dpi / 25.4;
         var width = (int)Math.Round(page.Paper.Width * ppm);
@@ -250,22 +277,11 @@ public static class PageRenderer
         if ((long)width * height > 65_000_000)
             throw new InvalidOperationException("Dimensions ou DPI trop élevés pour ce rendu.");
         var output = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        var loaded = new Dictionary<(Guid, string), SKBitmap>();
         try
         {
-            // Render one source at a time to keep memory independent of the number of cells.
             using var canvas = new SKCanvas(output);
             canvas.Scale((float)ppm);
-            Draw(canvas, page, photos, (photo, desired, recipe) =>
-            {
-                var key = (photo.Id, recipe?.Key ?? "");
-                if (loaded.TryGetValue(key, out var current)) return current;
-                foreach (var b in loaded.Values) b.Dispose();
-                loaded.Clear();
-                if (!File.Exists(photo.Path)) throw new FileNotFoundException("Photo manquante", photo.Path);
-                                var sourceEdge = Math.Max(photo.Width, photo.Height);
-                return loaded[key] = DevelopEngine.Render(photo, Math.Min(sourceEdge, desired * 2), recipe);
-            }, ppm, develop: project is null ? null : (cell, photo) => Development.Resolve(project, photo, page, cell));
+            DrawOutput(canvas, page, photos, ppm, project, cancel);
             return output;
         }
         catch
@@ -273,9 +289,37 @@ public static class PageRenderer
             output.Dispose();
             throw;
         }
-        finally
+    }
+
+    // Keep only the last decoded source in memory. The canvas may be a raster or a PDF page.
+    public static void DrawOutput(SKCanvas canvas, Page page, IReadOnlyDictionary<Guid, Photo> photos,
+        double pixelsPerMm, Project? project, CancellationToken cancel = default, int maxSourceEdge = 12000, bool skipMissing = false)
+    {
+        SKBitmap? bitmap = null;
+        (Guid Id, string Key, int Edge) cached = default;
+        try
         {
-            foreach (var bitmap in loaded.Values) bitmap.Dispose();
+            cancel.ThrowIfCancellationRequested();
+            Draw(canvas, page, photos, (photo, desired, recipe) =>
+            {
+                cancel.ThrowIfCancellationRequested();
+                var edge = Math.Min(Math.Max(photo.Width, photo.Height), desired);
+                // The linear development buffers scale with decoded pixel count.
+                var maxEdge = (int)Math.Sqrt(16_000_000d * Math.Max(photo.Width, photo.Height) / Math.Min(photo.Width, photo.Height));
+                edge = Math.Min(edge, Math.Min(maxEdge, maxSourceEdge));
+                var key = (photo.Id, recipe?.Key ?? "", edge);
+                if (key == cached) return bitmap;
+                if (!File.Exists(photo.Path))
+                {
+                    if (skipMissing) return null;
+                    throw new FileNotFoundException("Photo manquante", photo.Path);
+                }
+                bitmap?.Dispose();
+                bitmap = null;
+                cached = key;
+                return bitmap = DevelopEngine.Render(photo, edge, recipe, cancel);
+            }, pixelsPerMm, develop: project is null ? null : (cell, photo) => Development.Resolve(project, photo, page, cell));
         }
+        finally { bitmap?.Dispose(); }
     }
 }

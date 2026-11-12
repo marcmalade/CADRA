@@ -48,3 +48,23 @@ Compilation Release et publication autonome Windows x64 vérifiées avec le SDK 
 Dans la fenêtre Windows, le double-clic depuis la planche et son aperçu ouvre Ajuster. Le parcours a appliqué AUTO NATURAL, une LUT à 37 % et la simulation Négatif portrait fin. Les réglages ont été collés sur deux photos, avec annulation et rétablissement vérifiés sur un collage. Le retour à la composition, l’enregistrement et la réouverture d’une planche de 100 placements sur sept pages ont conservé le développement. Les comparaisons côte à côte et avec séparateur ont été contrôlées, y compris l’alignement du séparateur sur une photo verticale centrée.
 
 Reproduire avec la commande de publication ci-dessus. Le journal de build et le projet de démonstration se trouvent sous « artifacts/qa-phase2 ».
+
+## 12 novembre 2026 · Phase 3
+
+Compilation Release et publication Windows x64 autonome. **37 scénarios réussis sur 37**, dont 11 nouveaux contrôles et 26 scénarios de régression.
+
+| Contrôle | Résultat |
+| --- | --- |
+| Tirages instantanés | Six sources, AUTO NATURAL, deux reprises manuelles, effet et texte. Le PDF d’une page et le projet portable ont été générés. Le PDF a été ouvert et rendu avec Poppler. |
+| Miniatures | 48 sources et trois feuilles de 16 cadres. Les trois pages PDF sont en A4. Le lot PNG pages 1 et 3 conserve leur numérotation. |
+| Géométrie | Deux A5 exacts débordent de l’A4 paysage sur une zone HP. L’option de réduction ramène les deux cadres dans la zone imprimable. La correction d’échelle et de position est vérifiée mathématiquement. |
+| Formats | PNG, JPEG et TIFF lus avec leurs dimensions, DPI et profil ICC RVB. Le pixel de la source Display P3 exportée sans correction reste à ±3 niveaux RVB de la référence sRGB 204/99/66. |
+| Impression | Deux pages ont été sérialisées en XPS sur disque. Le rendu raster sans guides a été comparé au rendu préparé pour l’impression. |
+| Création | Négatif mesuré, décalage global de teinte actif et signatures distinctes pour les effets. Remplissage borné, effacement des annotations, tampon de forme et clonage vérifiés sur des pixels attendus. |
+| Robustesse | Une annulation d’export conserve le fichier précédent. Le scénario de 250 sources produit 16 planches et rend l’aperçu de la dernière. |
+
+Le parcours dans la fenêtre Windows a ouvert une photo depuis l’aperçu HP, déplacé la ligne avant/après d’environ 120 pixels et inversé les côtés. La carte quatre tons et un trait de pinceau sont apparus dans l’aperçu d’impression après retour depuis Ajuster. La galerie des pages a affiché la version retouchée. Le projet de validation a été enregistré.
+
+Les deux files HP DeskJet 3700 déclarent une zone A4 d’environ 204,07 × 281,33 mm. La file HP DeskJet 3700 series valide 101,60 × 152,40 mm pour le format 4 × 6, avec 95,68 × 136,74 mm utiles. L’autre file valide un format personnalisé proche de 100 × 150 mm, avec 94,07 × 134,35 mm utiles. Les types de support déclarés sont Papier ordinaire sur la première et une liste vide sur l’autre. La vérification a lu les tickets et capacités du pilote. La qualification du brillant et de la géométrie mesurée sur papier reste ouverte.
+
+Les PDF de vérification et le projet de démonstration sont disponibles sous `artifacts/qa-phase3/sorties`. La commande `CADRA.Tests.dll --hp-media` affiche les capacités lues sans soumettre de travail.

@@ -1,0 +1,194 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Cadra.Core;
+using Cadra.Lab;
+
+namespace Cadra;
+
+public partial class MainWindow
+{
+    private static readonly (CreativeEffect Effect, string Label)[] CreativeChoices =
+    [
+        (CreativeEffect.None, "Aucun"), (CreativeEffect.Negative, "Négatif / Inverser"), (CreativeEffect.Duotone, "Deux tons"),
+        (CreativeEffect.Tritone, "Trois tons"), (CreativeEffect.FourTone, "Quatre tons"), (CreativeEffect.Gradient, "Dégradé avec opacité"),
+        (CreativeEffect.Posterize, "Postérisation"), (CreativeEffect.Halftone, "Trame d’impression"), (CreativeEffect.Pearl, "Nacre"),
+        (CreativeEffect.Iridescent, "Irisé"), (CreativeEffect.Diamond, "Diamant holographique"), (CreativeEffect.Sparkles, "Paillettes et éclats"),
+        (CreativeEffect.Prism, "Prisme chromatique")
+    ];
+
+    private async Task CreativeDialog()
+    {
+        var target = EnsureTarget();
+        if (!TryAnchor(out var photo, out var page, out var cell)) return;
+        var project = _vm.Project;
+        var settings = Settings(target);
+        var resolved = Development.Resolve(project, photo, page, cell);
+        var prior = settings.Creative ?? resolved.Creative ?? new();
+        var input = await Work("Préparation de l’aperçu des effets…", () => LinearCodec.Decode(photo, 450));
+        using var form = new Form(this, "Effets créatifs", 710);
+        var options = new ListBox { ItemsSource = CreativeChoices.Select(e => e.Label).ToArray(), MinWidth = 180,
+            MaxHeight = 245, SelectedIndex = Array.FindIndex(CreativeChoices, e => e.Effect == prior.Effect),
+            Margin = new Thickness(0, 0, 10, 0) };
+        var image = new Image { Height = 244, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Stretch };
+        options.Loaded += (_, _) => { if (options.SelectedItem is { } selection) options.ScrollIntoView(selection); };
+        var preview = new DockPanel();
+        DockPanel.SetDock(options, Dock.Left);
+        preview.Children.Add(options);
+        preview.Children.Add(image);
+        form.Add(preview);
+        var amount = form.Number("Intensité (%)", prior.Amount * 100);
+        var hue = form.Number("Décalage global de teinte (°)", resolved[Parameter.Hue]);
+        var scale = form.Number("Échelle du motif", prior.Scale);
+        var angle = form.Number("Angle du motif ou dégradé (°)", prior.Angle);
+        var dark = form.Field("Ombres / Début du dégradé", $"#{prior.Dark:X8}");
+        var mid = form.Field("Tons moyens", $"#{prior.Mid:X8}");
+        var light = form.Field("Tons clairs / Fin du dégradé", $"#{prior.Light:X8}");
+        var highlight = form.Field("Quatrième ton", $"#{prior.Highlight:X8}");
+        form.Text("Couleurs au format #RRGGBB ou #AARRGGBB. AA règle l’opacité des extrémités du dégradé.");
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        form.Add(error);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
+        timer.Tick += (_, _) => { timer.Stop(); UpdatePreview(); };
+        options.SelectionChanged += (_, _) => Queue();
+        foreach (var field in new[] { amount.Box, hue.Box, scale.Box, angle.Box, dark, mid, light, highlight })
+            field.TextChanged += (_, _) => Queue();
+        UpdatePreview();
+        var confirmed = form.Show();
+        timer.Stop();
+        if (!confirmed) return;
+        var next = Read();
+        SetDevelopment(_ => next, "Effet créatif · " + CreativeChoices[options.SelectedIndex].Label);
+
+        DevelopSettings Read()
+        {
+            var effect = CreativeChoices[Math.Max(0, options.SelectedIndex)].Effect;
+            var look = new CreativeLook(effect, amount.Value(0, 100) / 100,
+                ArtColor(dark.Text), ArtColor(mid.Text), ArtColor(light.Text), ArtColor(highlight.Text),
+                scale.Value(.2, 5), angle.Value(-180, 180));
+            return settings.Set(Parameter.Hue, hue.Value(-180, 180)) with { Creative = look, Bypass = false };
+        }
+        void Queue() { timer.Stop(); timer.Start(); }
+        void UpdatePreview()
+        {
+            try
+            {
+                var recipe = Development.Resolve(project, photo, page, cell, target, Read());
+                using var bitmap = DevelopEngine.Encode(DevelopEngine.Apply(input, recipe), recipe);
+                image.Source = LabBitmap(bitmap, photo.Turns);
+                error.Text = "";
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException or System.IO.IOException)
+            {
+                error.Text = ex.Message;
+            }
+        }
+    }
+
+    private async Task ArtworkDialog()
+    {
+        var target = EnsureTarget();
+        if (!TryAnchor(out var photo, out var page, out var cell)) return;
+        var settings = Settings(target);
+        var recipe = Development.Resolve(_vm.Project, photo, page, cell);
+        var source = await Work("Préparation de l’atelier…", () =>
+        {
+            var linear = LinearCodec.Decode(photo, 960);
+            using var bitmap = LinearCodec.Encode(DevelopEngine.Apply(linear, recipe));
+            return Imaging.Wpf(bitmap);
+        });
+        using var form = new Form(this, "Atelier de dessin", 880, "Appliquer le dessin");
+        var tools = new[] { "Sélection rectangulaire", "Pinceau / marqueur", "Aérosol", "Tampon de forme", "Gomme", "Remplissage", "Dégradé", "Texte", "Tampon de clonage" };
+        var tool = form.Choice("Outil", tools, tools[1]);
+        var tips = new[] { "Rond", "Carré", "Feutre biseauté", "Crayon", "Brosse sèche", "Pastel", "Étoile", "Diamant", "Cœur", "Feuille" };
+        var tip = form.Choice("Forme", tips, tips[0]);
+        var initial = settings.Artwork ?? recipe.Artwork;
+        using var canvas = new ArtworkSurface(source, initial, photo.Turns) { Height = 360, Focusable = true,
+            Cursor = Cursors.Cross, Margin = new Thickness(0, 7, 0, 5) };
+        System.Windows.Automation.AutomationProperties.SetName(canvas, "Surface de dessin sur la photo");
+        var controls = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        AddButton("Annuler le trait", canvas.Undo);
+        AddButton("Rétablir le trait", canvas.Redo);
+        AddButton("Désélectionner", canvas.ClearSelection);
+        AddButton("Effacer le dessin", canvas.Clear);
+        form.Add(controls);
+        form.Add(canvas);
+        var size = form.Number("Taille (% du petit côté)", 4);
+        var opacity = form.Number("Opacité (%)", 85);
+        var color = form.Field("Couleur", "#FFE7CE");
+        var end = form.Field("Fin du dégradé", "#006F8BFF");
+        var text = form.Field("Texte à placer", "");
+        text.MaxLength = 500;
+        text.ToolTip = "Choisissez Texte, saisissez le texte puis cliquez sur la photo pour le placer.";
+        var palettes = new Dictionary<string, string[]>
+        {
+            ["Vives"] = ["#F72B42", "#FF8E21", "#F8ED37", "#3ACD59", "#12B8FF", "#A94EFF"],
+            ["Pastel"] = ["#F3B2C4", "#F3C8A0", "#F0E7A7", "#AEDBC3", "#A9C9EC", "#C8B8EC"],
+            ["Tons directs simulés RVB"] = ["#142331", "#1F6D70", "#6E2E5B", "#A13D38", "#C78032", "#D7BC77"],
+            ["Neutres"] = ["#141414", "#444444", "#838383", "#B5B5B5", "#E9E9E9", "#FFFFFF"]
+        };
+        var palette = form.Choice("Nuancier", palettes.Keys, "Vives");
+        var swatches = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
+        form.Add(swatches);
+        var info = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+        form.Add(info);
+        canvas.Error = ex => info.Text = ex.Message;
+        tool.SelectionChanged += (_, _) => info.Text = tool.SelectedIndex == 8
+            ? "Alt+clic fixe la source du clonage. Tracez ensuite sur la zone à retoucher." : "";
+        palette.SelectionChanged += (_, _) => ShowSwatches();
+        ShowSwatches();
+        canvas.Tool = () =>
+        {
+            info.Text = "";
+            if (tool.SelectedIndex <= 0) return null;
+            var kind = (ArtTool)(tool.SelectedIndex - 1);
+            if (kind == ArtTool.Text && string.IsNullOrWhiteSpace(text.Text)) throw new FormatException("Saisissez le texte à placer.");
+            return new ArtMark(kind, (BrushTip)Math.Max(0, tip.SelectedIndex), ArtColor(color.Text), ArtColor(end.Text),
+                size.Value(.1, 40) / 100, opacity.Value(0, 100) / 100, [],
+                Text: kind == ArtTool.Text ? text.Text : null, Seed: Random.Shared.Next());
+        };
+        canvas.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) canvas.ClearSelection();
+            else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key == Key.Z) canvas.Undo();
+            else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key == Key.Y) canvas.Redo();
+            else return;
+            e.Handled = true;
+        };
+        if (!form.Show() || canvas.Marks == initial) return;
+        SetDevelopment(s => s with { Artwork = canvas.Marks, Bypass = false }, "Atelier · dessin");
+
+        void AddButton(string label, Action action)
+        {
+            var button = new Button { Content = label, Margin = new Thickness(0, 0, 4, 0) };
+            button.Click += (_, _) => action();
+            controls.Children.Add(button);
+        }
+        void ShowSwatches()
+        {
+            swatches.Children.Clear();
+            if (palette.SelectedItem is not string family) return;
+            foreach (var sample in palettes[family])
+            {
+                var argb = ArtColor(sample);
+                var brush = new SolidColorBrush(Color.FromArgb(255, (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
+                var button = new Button { Content = new System.Windows.Shapes.Rectangle { Fill = brush, Width = 24, Height = 17 },
+                    ToolTip = sample, Padding = new Thickness(4), Margin = new Thickness(3, 0, 0, 0) };
+                System.Windows.Automation.AutomationProperties.SetName(button, "Couleur " + sample);
+                button.Click += (_, _) => color.Text = sample;
+                swatches.Children.Add(button);
+            }
+        }
+    }
+
+    private static uint ArtColor(string value)
+    {
+        var hex = value.Trim().TrimStart('#');
+        if (hex.Length is not (6 or 8) || !uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var color))
+            throw new FormatException("Utilisez une couleur #RRGGBB ou #AARRGGBB.");
+        return hex.Length == 6 ? color | 0xFF000000 : color;
+    }
+}

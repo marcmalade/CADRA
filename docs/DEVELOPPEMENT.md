@@ -1,4 +1,4 @@
-# Développement dans CADRA 0.2
+# Développement dans CADRA
 
 Double-cliquez sur une photo de la planche pour ouvrir **Ajuster**. L’inspecteur **Développer** donne accès aux quatre réglages rapides sur le canevas. Dans le laboratoire, choisissez une portée explicite. **Cette occurrence** garde le réglage dans le cadre sélectionné. **Source partagée** l’applique à toutes les utilisations de la photo. Un groupe de zones et le document peuvent fournir des réglages communs. Pour une même propriété, l’ordre de priorité est document, groupe, source, occurrence.
 
@@ -12,10 +12,10 @@ Le décodage produit du RVB linéaire à primaires sRGB, en float32 dans le mote
 
 La chaîne applique les corrections géométriques, la balance et l’exposition, les niveaux et courbes, la couleur et le mélangeur, le détail local, puis les corrections finales. La LUT opère sur des valeurs sRGB encodées avec son domaine déclaré, avant ou après la correction selon le choix. Le grain est déterministe. Les données d’origine sont conservées et le rendu de composition est calculé depuis la source et la recette. Le PNG et l’impression de la page active gardent la sortie 8 bits sRGB de CADRA.
 
-Une épreuve ICC peut être choisie dans **Réglages → Profil ICC d’épreuve…**. Elle affiche une conversion aller-retour par le profil du support dans **Ajuster**. Le profil écran Windows est une option distincte, également limitée à **Ajuster**. La conversion dépend des formats pris en charge par WIC et du profil installé. La calibration physique, les avertissements de gamut et les intentions d’impression sont des sujets de phase 3.
+Une épreuve ICC peut être choisie dans **Réglages → Profil ICC d’épreuve…**. Elle affiche une conversion aller-retour par le profil du support dans **Ajuster** et dans l’aperçu d’impression lorsque l’option y est activée. Le profil écran Windows est une option distincte. La conversion dépend des formats pris en charge par WIC et du profil installé. [Impression et épreuve](IMPRESSION.md)
 
-Les corrections optiques sont manuelles. Les simulations argentiques sont des recettes originales de CADRA. Elles combinent courbes, réponse des noirs, chroma, coloration, grain et réponse locale. Les 20 profils sont répartis entre couleur, monochrome et caractères optiques.
+Les corrections optiques sont manuelles. Les simulations argentiques sont des recettes originales de CADRA. Elles combinent courbes, réponse des noirs, chroma, coloration, grain et réponse locale. Les 24 profils sont répartis entre couleur, monochrome, instantané et caractères optiques. [Effets et dessin](CREATION.md)
 
 ## Projets et presets
 
-CADRA 0.2 ouvre les archives v1 et écrit des archives v2. Chaque LUT utilisée par un réglage, une révision ou une variante est incorporée et vérifiée par SHA-256. Les presets de développement se gèrent dans **Presets…**. Le format d’échange `.cadrapreset` incorpore la LUT utilisée jusqu’à 32 Mio. Le cadrage source est facultatif. Les coordonnées du cadre et le placement de la photo appartiennent à la composition.
+CADRA 0.3 ouvre les archives v1 et v2 et écrit des archives v3. Chaque LUT utilisée par un réglage, une révision ou une variante est incorporée et vérifiée par SHA-256. Les presets de développement se gèrent dans **Presets…**. Le format d’échange `.cadrapreset` incorpore la LUT utilisée jusqu’à 32 Mio. Le cadrage source est facultatif. Les coordonnées du cadre et le placement de la photo appartiennent à la composition.
