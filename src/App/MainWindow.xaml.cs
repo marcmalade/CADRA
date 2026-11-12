@@ -51,17 +51,23 @@ public partial class MainWindow : Window
         InitializeComponent();
         Chrome.SetDark(this);
         DataContext = _vm;
-        UndoButton.Command = _vm.Undo;
-        RedoButton.Command = _vm.Redo;
         Sheet.State = _vm;
-        Sheet.SelectionChanged = () => { if (_vm.Cells.Count > 0) _panel = "Zone"; Refresh(); };
+        Sheet.SelectionChanged = () =>
+        {
+            if (_panel == "Dev" && _vm.Cells.Count > 0) { Safely(() => OpenDevelopment(false)); return; }
+            if (_vm.Cells.Count > 0) _panel = "Zone";
+            Refresh();
+        };
         Sheet.MoveCells = bounds => Safely(() => _vm.Update(Geometry.SetBounds(_vm.Page, bounds)));
         Sheet.MoveCrop = (x, y) => Safely(() => EditPlacements(p => p with { OffsetX = p.OffsetX + x, OffsetY = p.OffsetY + y }));
         Sheet.DropPhotos = (id, ids) => Safely(() => Put(id, ids));
         Sheet.Exchange = (a, b) => Safely(() => Swap(a, b));
-        Sheet.EditPlacement = () => Safely(PlacementDialog);
+        Sheet.EditPlacement = () => Safely(() => OpenDevelopment(true));
+        Sheet.Recipe = ResolveCell;
+        Sheet.RenderError = Notice;
         Sheet.ViewChanged = () => { _prefs = _prefs with { View = Sheet.View }; Refresh(); };
-        _vm.PropertyChanged += (_, _) => Refresh();
+        _vm.PropertyChanged += (_, _) => { _resolvedCells.Clear(); Refresh(); };
+        InitLab();
         BuildMenus();
         BuildShortcuts();
         SortChoice.ItemsSource = new[] { "Ordre du projet", "Nom", "Date de prise", "Dimensions", "Non placées" };
@@ -76,7 +82,14 @@ public partial class MainWindow : Window
         _vm.History.Limit = Math.Clamp(_prefs.HistoryDepth, 1, 500);
         _timer.Tick += async (_, _) => await Checkpoint();
         ConfigureTimer();
-        ContentRendered += async (_, _) => await Recover();
+        _proofProfile = _prefs.ProofIcc is { } proof && File.Exists(proof) ? proof : null;
+        _useDisplayProfile = _prefs.DisplayIcc;
+        ContentRendered += async (_, _) =>
+        {
+            RefreshMonitorProfile();
+            await Recover();
+        };
+        LocationChanged += (_, _) => RefreshMonitorProfile();
         DragOver += (_, e) =>
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop)) { e.Effects = DragDropEffects.Copy; e.Handled = true; }
@@ -143,10 +156,16 @@ public partial class MainWindow : Window
             ("Dégrouper", "ungroup", null), ("Dupliquer la zone", "dupCell", null), ("Remonter la zone", "frontCell", null),
             ("Descendre la zone", "backCell", null), ("Supprimer la zone", "deleteCell", null),
             ("Paginer", "paginate", null), ("Mode de pagination…", "flow", null), ("Insérer une page vierge", "newPage", null));
-        Menu("_Réglages", ("Placement…", "placement", null), ("Cadre et masque…", "frame", null),
+        Menu("_Réglages", ("Développer la photo", "lab", null), ("AUTO NATURAL", "autoNatural", null),
+            ("AUTO sur une sélection…", "autoOptions", null), ("Bibliothèque de LUTs…", "lutLibrary", null),
+            ("Simulations argentiques…", "films", null), ("Presets…", "presets", null), ("Courbes…", "curves", null),
+            ("Copier le développement…", "copyDev", null), ("Coller le développement…", "pasteDev", null),
+            ("Profil ICC d’épreuve…", "proof", null), ("Placement…", "placement", null), ("Cadre et masque…", "frame", null),
             ("Copier le placement", "copyPlacement", null), ("Coller le placement", "pastePlacement", null),
             ("Copier le cadre", "copyFrame", null), ("Coller le cadre", "pasteFrame", null));
         Menu("_Impression", ("Format, marges et repères…", "paper", null), ("Aperçu propre", "clean", null), ("Imprimer la page…", "print", null));
+        Menu("_Extensions", ("Gestionnaire…", "plugins", null), ("Éditeur externe…", "externalEditor", null),
+            ("Réimporter la version externe", "externalReturn", null), ("Importer un preset XMP…", "xmp", null));
         Menu("_Aide", ("Démarrage et raccourcis", "help", null), ("À propos et crédits", "credits", null));
     }
 
@@ -207,6 +226,8 @@ public partial class MainWindow : Window
 
     private async Task Act(string action)
     {
+        CommitDraft();
+        if (await LabAction(action)) return;
         switch (action)
         {
             case "new": case "close":
@@ -243,10 +264,10 @@ public partial class MainWindow : Window
                 break;
             case "none": _vm.Cells.Clear(); _selected.Clear(); RefreshPhotos(true); Refresh(); break;
             case "preferences": SettingsDialog(); break;
-            case "photos": _showPhotos = true; _panel = "Photo"; Refresh(); break;
-            case "composer": _showPhotos = false; _panel = "Page"; Refresh(); break;
-            case "panelPage": _panel = "Page"; Refresh(); break;
-            case "panelCell": _panel = "Zone"; Refresh(); break;
+            case "photos": _inLab = false; _showPhotos = true; _panel = "Photo"; Refresh(); break;
+            case "composer": _inLab = false; _showPhotos = false; _panel = "Page"; Refresh(); break;
+            case "panelPage": _inLab = false; _showPhotos = false; _panel = "Page"; Refresh(); break;
+            case "panelCell": _inLab = false; _showPhotos = false; _panel = "Zone"; Refresh(); break;
             case "panelPhoto": _panel = "Photo"; Refresh(); break;
             case "fit": Sheet.Zoom = 1; Sheet.Pan = new(); Refresh(); break;
             case "zoomIn": Sheet.Zoom = Math.Min(8, Sheet.Zoom * 1.2); Refresh(); break;
@@ -293,7 +314,7 @@ public partial class MainWindow : Window
             case "placement": PlacementDialog(); break;
             case "copyPlacement": _placementClipboard = _vm.Page.Placements.GetValueOrDefault(Chosen().Id) ?? new(); Notice("Placement copié"); break;
             case "pastePlacement":
-                if (_placementClipboard is { } p) EditPlacements(old => p with { PhotoId = old.PhotoId, Locked = old.Locked });
+                if (_placementClipboard is { } p) EditPlacements(old => p with { PhotoId = old.PhotoId, Locked = old.Locked, Development = old.Development });
                 break;
             case "copyFrame": _frameClipboard = Chosen().Style; Notice("Cadre copié"); break;
             case "pasteFrame": if (_frameClipboard is { } style) EditRegions(r => r with { Style = style }); break;
@@ -357,12 +378,16 @@ public partial class MainWindow : Window
     {
         if (Inspector is null) return;
         _sync = true;
+        UndoButton.IsEnabled = _vm.History.CanUndo || _draft is not null;
+        RedoButton.IsEnabled = _vm.History.CanRedo && _draft is null;
         Title = $"CADRA — {AppTitle}{(_vm.Dirty ? " *" : "")}";
-        ComposeWorkspace.Visibility = _showPhotos ? Visibility.Collapsed : Visibility.Visible;
-        PhotoWorkspace.Visibility = _showPhotos ? Visibility.Visible : Visibility.Collapsed;
-        EmptyLibrary.Visibility = _showPhotos && _vm.Project.Photos.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-        ComposeTab.BorderBrush = (Brush)FindResource(_showPhotos ? "Line" : "Muted");
-        PhotosTab.BorderBrush = (Brush)FindResource(_showPhotos ? "Muted" : "Line");
+        ComposeWorkspace.Visibility = _showPhotos || _inLab ? Visibility.Collapsed : Visibility.Visible;
+        LabWorkspace.Visibility = _inLab ? Visibility.Visible : Visibility.Collapsed;
+        DevelopTab.BorderBrush = (Brush)FindResource(_inLab ? "Muted" : "Line");
+        PhotoWorkspace.Visibility = _showPhotos && !_inLab ? Visibility.Visible : Visibility.Collapsed;
+        EmptyLibrary.Visibility = _showPhotos && !_inLab && _vm.Project.Photos.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
+        ComposeTab.BorderBrush = (Brush)FindResource(_showPhotos || _inLab ? "Line" : "Muted");
+        PhotosTab.BorderBrush = (Brush)FindResource(_showPhotos && !_inLab ? "Muted" : "Line");
         if (PageChoice.Items.Count != _vm.Project.Pages.Length)
             PageChoice.ItemsSource = Enumerable.Range(1, _vm.Project.Pages.Length).Select(i => $"Page {i}").ToArray();
         PageChoice.SelectedIndex = _vm.Index;
@@ -374,6 +399,7 @@ public partial class MainWindow : Window
         RefreshPhotos();
         RefreshInspector();
         Sheet.InvalidateVisual();
+        RefreshLabPreview();
         _sync = false;
         UpdateRecent();
     }

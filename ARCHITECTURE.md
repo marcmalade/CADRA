@@ -25,3 +25,9 @@ Le journal d’annulation est propre à la session. Les sauvegardes de récupér
 Les documents `DOCUMENT_SCHEMA.md` et `LAYOUT_ENGINE.md` de LAYR et les modules `CanvasStore.kt`, `CanvasController.kt` et `WorkspaceUi.kt` ont guidé le portage des principes suivants : stockage portable et contrôles d’intégrité, sauvegarde atomique avec version précédente, une entrée d’historique par geste, aperçu et sortie avec le même moteur, et inspecteur monochrome contextuel. Le code Kotlin/Compose, le stockage par URI Android, le rendu GLES et les éléments caméra restent dans LAYR. CADRA emploie des unités physiques et les services Windows.
 
 Le logo canonique de Seventh Moon Labs est fourni dans À propos et crédits. L’icône CADRA est un pictogramme de cadre distinct.
+
+## Extension du format et du moteur en phase 2
+
+Le manifeste version 2 ajoute les réglages de développement, leurs révisions et variantes, ainsi que les ressources LUT. Chaque LUT référencée est intégrée sous `luts/<sha256>.<extension>`. Les tables sont vérifiées au chargement. Le lecteur accepte aussi la version 1.
+
+`src/Core/Development.cs` décrit les paramètres et la résolution de portée. Le code de traitement dans `src/App/Lab` sépare le décodage colorimétrique, l’analyse, le moteur float32, les opérations spatiales, les parseurs LUT et les adaptateurs. La composition et le PNG utilisent la même recette calculée. Les modifications transitoires sont annulables par geste. Les rendus d’aperçu périmés sont annulés et le cache est borné. L’épreuve ICC concerne le laboratoire. [Chaîne de développement](docs/DEVELOPPEMENT.md)

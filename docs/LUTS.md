@@ -1,17 +1,20 @@
-# Catalogue local de LUTs pour CADRA
+# Catalogue local de LUTs
 
-Dossier de travail : `C:\Users\lomba\ComfyUI\models\luts`.
+Dossier local : `C:\Users\lomba\ComfyUI\models\luts`. CADRA utilise `CADRA_LUT_ROOT` si la variable indique une autre racine.
 
-- `mine` a servi de corpus de validation. Les 18 fichiers personnels ont été parsés et évalués sur 136 points RGB. Le contrôle d’interpolation utilise également une LUT identité connue.
-- `others` contient 9 964 fichiers `.cube` indexés. Le rapport par fichier relève la taille des grilles, le domaine, l’empreinte, le titre, les mentions d’attribution présentes et les mesures de rendu.
-- `cadra-selection` contient les 50 fichiers retenus et leurs empreintes vérifiées, `selection.json` et `index.jsonl`. Les 50 références couvrent huit familles et totalisent environ 37 Mo.
+| Collection | Contenu |
+| --- | --- |
+| `cadra-selection/Camera` | 1 LUT liée à un profil caméra |
+| `cadra-selection/Artistic` | 12 LUTs créatives et cinéma |
+| `cadra-selection/Filter` | 18 LUTs de filtre et de correction stylistique |
+| `cadra-selection/Monochrome` | 5 LUTs noir et blanc |
+| `cadra-selection/Film` | 8 LUTs à caractère argentique |
+| `cadra-selection/Portrait` | 6 LUTs pour portrait et peau |
+| `mine` | 18 LUTs personnelles dans **Mes LUTs** |
+| `others` | Bibliothèque d’origine, 9 964 fichiers indexés |
 
-Le script `tools/index_luts.py` distingue les LUTs de conversion technique des candidats créatifs. Il compare les courbes et les couleurs sur une grille de sondes, donne plus de poids aux gris, vérifie la monotonie tonale et filtre les écrêtages les plus prononcés. La sélection retire les doublons binaires et privilégie les candidats éloignés des références déjà retenues, avec une limite par famille et par série de noms. La plus petite distance RMS pondérée observée entre les 50 signatures est de 0,07187 sur cette échelle de sondes. Cette mesure décrit la différence des transformations sur le corpus synthétique.
+Le classement de la phase 2 utilise les 50 références sélectionnées en phase 1. `selection.json` contient leurs chemins relatifs, familles d’origine, domaines, tailles, métadonnées et empreintes. `index.jsonl` conserve l’index initial. CADRA lit le manifeste et `mine`, puis valide et déduplique les LUTs par SHA-256. Les 50 références et les 18 personnelles ont été testées dans le moteur CADRA.
 
-Les LUTs marquées Rec.709 ont une indication d’entrée dans leur nom ou leur titre. Les autres fichiers restent à qualifier sur des photographies et dans leur espace prévu. Les mentions d’origine restent dans le catalogue et les fichiers. L’application 0.1 et sa publication autonome ne contiennent aucun de ces fichiers.
+Le gestionnaire accepte les fichiers CUBE 1D et 3D, les 3DL à ordre bleu rapide et les HaldCLUT PNG/TIFF validés. Il gère l’import multi-fichier, dossier ou ZIP, la surveillance pendant l’ouverture de la bibliothèque, les aperçus sur la photo active, la recherche, les tags, le tri, les favoris et l’intensité par défaut. Les LUTs agissent sur les valeurs sRGB encodées dans leur domaine déclaré. Les tables conçues pour un Log caméra demandent un signal préparé pour ce Log.
 
-Pour reproduire le catalogue depuis PowerShell avec Python et NumPy :
-
-```powershell
-python .\tools\index_luts.py 'C:\Users\lomba\ComfyUI\models\luts' 'C:\Users\lomba\ComfyUI\models\luts\cadra-selection'
-```
+Le script `tools/index_luts.py` a produit la première sélection par mesure de 136 sondes RGB, déduplication et diversité inter-signatures. Pour recalculer ce classement initial, utiliser un répertoire de sortie différent. La publication autonome ne contient aucune LUT de ces collections.

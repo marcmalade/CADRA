@@ -6,12 +6,14 @@ using System.Text.Json.Serialization;
 
 namespace Cadra.Core;
 
-public sealed record Archive(int Version, Project Project, Dictionary<Guid, Asset> Assets);
+public sealed record Archive(int Version, Project Project, Dictionary<Guid, Asset> Assets,
+    Dictionary<string, Asset>? LutFiles = null);
 public sealed record Asset(string Entry, string Hash, long Length);
 
 public sealed class ProjectStore(string cache)
 {
-    private const int Version = 1;
+    private const int Version = 2;
+    private const long MaxLut = 128L * 1024 * 1024;
     private const long MaxJson = 64 * 1024 * 1024;
     private const long MaxAsset = 1L * 1024 * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new()
@@ -74,8 +76,25 @@ public sealed class ProjectStore(string cache)
                 }
                 return photo with { Path = relative ? Path.GetRelativePath(folder, photo.Path) : photo.Path };
             }).ToImmutableArray();
+            var lutFiles = new Dictionary<string, Asset>(StringComparer.Ordinal);
+            var embedded = ImmutableDictionary.CreateBuilder<string, LutSource>(StringComparer.Ordinal);
+            foreach (var id in Development.UsedLuts(project).Order(StringComparer.Ordinal))
+            {
+                var lut = project.Luts![id];
+                var name = "luts/" + id + LutExtension(lut.Format);
+                using var source = File.OpenRead(lut.Path);
+                if (source.Length <= 0 || source.Length > MaxLut) throw new InvalidDataException("Fichier LUT trop volumineux.");
+                using var payload = zip.CreateEntry(name, CompressionLevel.Fastest).Open();
+                var digest = CopyHash(source, payload, source.Length);
+                if (!digest.Equals(id, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"La LUT « {lut.Name} » a changé depuis son import.");
+                lutFiles[id] = new(name, digest, source.Length);
+                embedded[id] = lut with { Path = name };
+            }
             using var manifest = zip.CreateEntry("project.json", CompressionLevel.Fastest).Open();
-            JsonSerializer.Serialize(manifest, new Archive(Version, project with { Photos = photos }, assets), Json);
+            JsonSerializer.Serialize(manifest, new Archive(Version,
+                project with { Photos = photos, Luts = embedded.Count > 0 ? embedded.ToImmutable() : null }, assets,
+                lutFiles.Count == 0 ? null : lutFiles), Json);
         });
     }
 
@@ -85,7 +104,7 @@ public sealed class ProjectStore(string cache)
         var folder = Path.GetDirectoryName(path)!;
         using var stream = File.OpenRead(path);
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
-        if (zip.Entries.Count > 10001 ||
+        if (zip.Entries.Count > 10257 ||
             zip.Entries.Select(x => x.FullName).Distinct(StringComparer.Ordinal).Count() != zip.Entries.Count)
             throw new InvalidDataException("Archive invalide.");
         var manifest = zip.GetEntry("project.json");
@@ -93,10 +112,10 @@ public sealed class ProjectStore(string cache)
         Archive doc;
         using (var input = manifest.Open())
             doc = JsonSerializer.Deserialize<Archive>(input, Json) ?? throw new InvalidDataException("Projet vide.");
-        if (doc.Version != Version) throw new InvalidDataException("Version de projet non prise en charge.");
+        if (doc.Version is < 1 or > Version) throw new InvalidDataException("Version de projet non prise en charge.");
         Check(doc.Project);
         if (doc.Assets is null || doc.Assets.Count != doc.Project.Photos.Count(p => p.Embedded) ||
-            zip.Entries.Count != doc.Assets.Values.Select(a => a.Entry).Distinct().Count() + 1)
+            zip.Entries.Count != doc.Assets.Values.Select(a => a.Entry).Distinct().Count() + (doc.LutFiles?.Count ?? 0) + 1)
             throw new InvalidDataException("Index des ressources invalide.");
         var extracted = new Dictionary<string, string>(StringComparer.Ordinal);
         var photos = doc.Project.Photos.Select(photo =>
@@ -120,8 +139,39 @@ public sealed class ProjectStore(string cache)
             extracted.Add(asset.Hash + asset.Entry, destination);
             return photo with { Path = destination };
         }).ToImmutableArray();
-        return doc.Project with { Photos = photos };
+        var used = Development.UsedLuts(doc.Project);
+        if (used.Count != (doc.LutFiles?.Count ?? 0))
+            throw new InvalidDataException("Index des LUTs invalide.");
+        var luts = ImmutableDictionary.CreateBuilder<string, LutSource>(StringComparer.Ordinal);
+        foreach (var id in used)
+        {
+            var lut = doc.Project.Luts![id];
+            var expected = "luts/" + id + LutExtension(lut.Format);
+            if (!doc.LutFiles!.TryGetValue(id, out var file) || file.Entry != expected || lut.Path != expected ||
+                !file.Hash.Equals(id, StringComparison.OrdinalIgnoreCase) || file.Length is <= 0 or > MaxLut)
+                throw new InvalidDataException("Ressource LUT invalide.");
+            var entry = zip.GetEntry(expected);
+            if (entry is null || entry.Length != file.Length) throw new InvalidDataException("LUT manquante ou tronquée.");
+            var destination = Path.Combine(cache, "luts", id + LutExtension(lut.Format));
+            using (var data = entry.Open())
+                Atomic(destination, output =>
+                {
+                    if (!CopyHash(data, output, file.Length).Equals(id, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("L’intégrité d’une LUT ne correspond pas.");
+                });
+            luts[id] = lut with { Path = destination };
+        }
+        return doc.Project with { Photos = photos, Luts = luts.Count > 0 ? luts.ToImmutable() : null };
     }
+
+    public static string LutExtension(LutFormat format) => format switch
+    {
+        LutFormat.Cube => ".cube",
+        LutFormat.ThreeDl => ".3dl",
+        LutFormat.HaldPng => ".png",
+        LutFormat.HaldTiff => ".tiff",
+        _ => throw new InvalidDataException("Format LUT inconnu.")
+    };
 
     private static bool IsSafeName(string name) => name.Length > 0 && name[0] != '.' &&
         name.All(c => c == '.' || char.IsAsciiLetterOrDigit(c));
@@ -167,6 +217,19 @@ public sealed class ProjectStore(string cache)
                 string.IsNullOrWhiteSpace(photo.Name))
                 throw new InvalidDataException("Métadonnées photo invalides.");
         foreach (var page in p.Pages) CheckPage(page, ids);
+        if ((p.Luts?.Count ?? 0) > 256 || (p.GroupDevelopment?.Count ?? 0) > 10000)
+            throw new InvalidDataException("Le projet contient trop de ressources de développement.");
+        foreach (var state in Development.States(p))
+        {
+            if ((state.History?.Length ?? 0) > 20 || (state.Variants?.Length ?? 0) > 32 ||
+                state.Variants?.Any(v => v.Id == Guid.Empty || string.IsNullOrWhiteSpace(v.Name) || v.Name.Length > 120) == true)
+                throw new InvalidDataException("Historique ou variante invalide.");
+            foreach (var settings in state.AllSettings()) settings.Check();
+        }
+        foreach (var id in Development.UsedLuts(p))
+            if (!Development.IsHash(id) || p.Luts?.TryGetValue(id, out var lut) != true || lut is null || lut.Id != id ||
+                string.IsNullOrWhiteSpace(lut.Path) || string.IsNullOrWhiteSpace(lut.Name))
+                throw new InvalidDataException("Une LUT du projet est introuvable.");
     }
 
     public static void CheckPage(Page page, IReadOnlySet<Guid>? ids = null)

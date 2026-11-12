@@ -35,6 +35,7 @@
         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
           <Button x:Name="ComposeTab" Content="COMPOSER" Click="ActionClick" Tag="composer" Margin="0,0,4,0"/>
           <Button x:Name="PhotosTab" Content="PHOTOS" Click="ActionClick" Tag="photos"/>
+          <Button x:Name="DevelopTab" Content="AJUSTER" Click="ActionClick" Tag="lab" Margin="4,0,0,0"/>
           <Border Width="1" Margin="13,2" Background="{StaticResource Line}"/>
           <Button Content="Importer…" Style="{StaticResource Primary}" Click="ActionClick" Tag="import" ToolTip="Importer des photos · Ctrl+I"/>
           <Button Content="Grille…" Click="ActionClick" Tag="grid" Margin="5,0,0,0"/>
@@ -115,6 +116,44 @@
                  PreviewMouseLeftButtonDown="PhotoMouseDown" PreviewMouseLeftButtonUp="PhotoMouseUp" PreviewMouseMove="PhotoMouseMove" MouseDoubleClick="PlacePhoto"
                  AutomationProperties.Name="Bibliothèque de photos"/>
       </DockPanel>
+      <DockPanel x:Name="LabWorkspace" Visibility="Collapsed" Background="{StaticResource Work}">
+        <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,6">
+          <DockPanel>
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+              <Button Content="AUTO NATURAL" Tag="autoNatural" Click="ActionClick" Style="{StaticResource Primary}"/>
+              <Button Content="AUTO…" Tag="autoOptions" Click="ActionClick" Margin="4,0,0,0"/>
+              <Button Content="LUTs…" Tag="lutLibrary" Click="ActionClick" Margin="10,0,0,0"/>
+              <Button Content="Argentique…" Tag="films" Click="ActionClick" Margin="4,0,0,0"/>
+              <Button Content="Presets…" Tag="presets" Click="ActionClick" Margin="4,0,0,0"/>
+            </StackPanel>
+            <TextBlock x:Name="LabTitle" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       Margin="8,0,0,0" Foreground="{StaticResource Muted}"/>
+          </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="10,6">
+          <DockPanel>
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+              <Button x:Name="CompareAfter" Content="Après" Tag="compareAfter" Click="ActionClick" Padding="7,4"/>
+              <Button x:Name="CompareSide" Content="Côte à côte" Tag="compareSide" Click="ActionClick" Padding="7,4" Margin="4,0,0,0"/>
+              <Button x:Name="CompareSeparator" Content="Séparateur" Tag="compareSplit" Click="ActionClick" Padding="7,4" Margin="4,0,0,0"/>
+              <Button x:Name="OriginalHold" Content="Original" Margin="6,0" ToolTip="Maintenir pour afficher l’original"
+                      PreviewMouseLeftButtonDown="HoldOriginal" PreviewMouseLeftButtonUp="ReleaseOriginal" LostMouseCapture="ReleaseOriginal"/>
+              <Slider x:Name="CompareSplit" Width="125" Minimum="0" Maximum="100" Value="50" VerticalAlignment="Center"
+                      ValueChanged="CompareChanged" AutomationProperties.Name="Séparateur avant/après"/>
+            </StackPanel>
+            <TextBlock x:Name="LabStatus" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}"
+                       TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
+        </Border>
+        <Grid x:Name="LabImages" ClipToBounds="True" Margin="12" SizeChanged="CompareChanged">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Image x:Name="LabOriginal" Stretch="Uniform" Margin="3"/>
+          <Image x:Name="LabResult" Grid.Column="1" Stretch="Uniform" Margin="3" SizeChanged="CompareChanged"/>
+          <Border x:Name="LabDivider" Grid.ColumnSpan="2" Width="1" HorizontalAlignment="Left" Background="#EDEDED" Visibility="Collapsed"/>
+          <TextBlock x:Name="LabEmpty" Grid.ColumnSpan="2" Text="Sélectionnez une photo" Foreground="{StaticResource Muted}"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="17"/>
+        </Grid>
+      </DockPanel>
       <GridSplitter x:Name="InspectorSplitter" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                     ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"/>
       <Border x:Name="InspectorBorder" Grid.Column="2" Background="{StaticResource Panel}">
@@ -124,6 +163,7 @@
               <Button Content="Page" Tag="panelPage" Click="ActionClick" Padding="8,4"/>
               <Button Content="Zone" Tag="panelCell" Click="ActionClick" Padding="8,4" Margin="4,0"/>
               <Button Content="Photo" Tag="panelPhoto" Click="ActionClick" Padding="8,4"/>
+              <Button Content="Développer" Tag="developHere" Click="ActionClick" Padding="8,4" Margin="4,0,0,0"/>
             </StackPanel>
           </Border>
           <ScrollViewer VerticalScrollBarVisibility="Auto">

@@ -124,9 +124,10 @@ public partial class MainWindow
         if (ids.Length > 0) DragDrop.DoDragDrop(list, new DataObject("CADRA.Photos", ids), DragDropEffects.Copy);
     }
 
-    private async void PlacePhoto(object sender, MouseButtonEventArgs e)
+    private void PlacePhoto(object sender, MouseButtonEventArgs e)
     {
-        if (sender is ListBox list && list.SelectedItem is not null) await RunAsync(() => Act("place"));
+        if (sender is ListBox { SelectedItem: PhotoItem item })
+            Safely(() => OpenDevelopment(true, item.Photo.Id));
     }
 
     private Photo[] SelectedPhotos() => _vm.Project.Photos.Where(p => _selected.Contains(p.Id)).ToArray();

@@ -1,0 +1,420 @@
+using System.Collections.Immutable;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Cadra.Core;
+using Cadra.Lab;
+using Page = Cadra.Core.Page;
+using Geometry = Cadra.Core.Geometry;
+using Grid = System.Windows.Controls.Grid;
+
+namespace Cadra;
+
+public partial class MainWindow
+{
+    private bool _inLab;
+    private int _compareMode;
+    private DevelopTarget? _labAnchor;
+    private DevelopScope _developScope;
+    private DevelopSettings? _draft;
+    private DevelopTarget? _draftTarget;
+    private string _draftLabel = "";
+    private bool _sliderHeld, _buildingDev, _holdOriginal;
+    private readonly DispatcherTimer _draftTimer = new() { Interval = TimeSpan.FromMilliseconds(170) };
+    private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(65) };
+    private readonly Dictionary<(Guid Page, Guid Cell, Guid Photo), ResolvedDevelopment> _resolvedCells = [];
+    private CancellationTokenSource? _previewCancel;
+    private (string Path, int Orientation, LinearImage Input)? _previewSource;
+    private (string Path, int Turns, string Key, string? Proof, DevelopSettings? Compared)? _lastPreview;
+    private DevelopSettings? _compareVariant;
+    private BitmapSource? _originalPixels, _comparisonPixels;
+    private ImageAnalysis? _lastAnalysis;
+    private LabHistogram? _histogram;
+    private bool _labSeeded;
+    private LutLibrary LutLibrary => new(_data);
+
+    private void InitLab()
+    {
+        CompareChanged(this, new RoutedEventArgs());
+        _draftTimer.Tick += (_, _) => { if (!_sliderHeld) Safely(CommitDraft); };
+        _previewTimer.Tick += async (_, _) =>
+        {
+            _previewTimer.Stop();
+            await RenderLabPreview();
+        };
+    }
+
+    private ResolvedDevelopment ResolveCell(Page page, Cell cell, Photo photo)
+    {
+        var key = (page.Id, cell.Id, photo.Id);
+        if (_resolvedCells.TryGetValue(key, out var value)) return value;
+        return _resolvedCells[key] = Development.Resolve(_vm.Project, photo, page, cell, _draftTarget, _draft);
+    }
+
+    private void OpenDevelopment(bool enlarged, Guid? source = null)
+    {
+        CommitDraft();
+        var page = _vm.Page;
+        var chosen = !_showPhotos && source is null ? Selection().FirstOrDefault(c =>
+            page.Placements.GetValueOrDefault(c.Id)?.PhotoId.HasValue == true) : null;
+        if (chosen is not null && page.Placements[chosen.Id].PhotoId is { } placed)
+            _labAnchor = new(DevelopScope.Occurrence, placed, page.Id, chosen.Id, chosen.Region.Group);
+        else if ((source.HasValue ? _vm.Photos.GetValueOrDefault(source.Value) : SelectedPhotos().FirstOrDefault()) is { } photo)
+            _labAnchor = new(DevelopScope.Source, photo.Id);
+        else if (!TryAnchor(out _, out _, out _) && _vm.Project.Photos.FirstOrDefault() is { } first)
+            _labAnchor = new(DevelopScope.Source, first.Id);
+
+        if (!enlarged && _labAnchor is null)
+        {
+            if (_vm.Cells.Count > 0) PlacementDialog();
+            else Notice("Sélectionnez une photo à développer");
+            return;
+        }
+        _developScope = _labAnchor?.Scope ?? DevelopScope.Source;
+        _compareVariant = null;
+        _panel = "Dev";
+        _inLab = enlarged || _inLab;
+        if (!_prefs.Inspector) SetInspector(true);
+        Refresh();
+    }
+
+    private bool TryAnchor(out Photo photo, out Page? page, out Cell? cell)
+    {
+        page = null;
+        cell = null;
+        photo = null!;
+        if (_labAnchor is not { } a || !_vm.Photos.TryGetValue(a.PhotoId, out var found)) return false;
+        photo = found;
+        if (a.PageId != Guid.Empty)
+        {
+            page = _vm.Project.Pages.FirstOrDefault(x => x.Id == a.PageId);
+            if (page is not null && page.Placements.GetValueOrDefault(a.CellId)?.PhotoId == a.PhotoId)
+                cell = Geometry.Cells(page).FirstOrDefault(c => c.Id == a.CellId);
+        }
+        return true;
+    }
+
+    private DevelopTarget Target()
+    {
+        if (!TryAnchor(out var photo, out var page, out var cell))
+            throw new InvalidOperationException("Sélectionnez une photo à développer.");
+        if ((_developScope == DevelopScope.Occurrence && cell is null) || (_developScope == DevelopScope.Group && cell?.Region.Group is null))
+            _developScope = DevelopScope.Source;
+        return new(_developScope, photo.Id, page?.Id ?? Guid.Empty, cell?.Id ?? Guid.Empty, cell?.Region.Group);
+    }
+
+    private DevelopTarget EnsureTarget()
+    {
+        if (_panel != "Dev" || !TryAnchor(out _, out _, out _)) OpenDevelopment(false);
+        return Target();
+    }
+
+    private DevelopState CurrentState(DevelopTarget target) => Development.Get(_vm.Project, target) ?? DevelopState.New;
+    private DevelopSettings Settings(DevelopTarget target) => _draftTarget == target && _draft is not null ? _draft : CurrentState(target).Settings;
+
+    private void SetDevelopment(Func<DevelopSettings, DevelopSettings> edit, string label)
+    {
+        CommitDraft();
+        var target = EnsureTarget();
+        var state = CurrentState(target);
+        var next = state.Change(edit(state.Settings), label);
+        if (ReferenceEquals(next, state)) return;
+        _vm.Change(Development.Set(_vm.Project, target, next));
+        Notice(label);
+    }
+
+    private void QueueDraft(DevelopTarget t, Func<DevelopSettings, DevelopSettings> edit, string label)
+    {
+        if (_buildingDev) return;
+        if (_draftTarget is { } prior && prior != t) CommitDraft();
+        var next = edit(Settings(t));
+        next.Check();
+        _draft = next;
+        _draftTarget = t;
+        _draftLabel = label;
+        UndoButton.IsEnabled = true;
+        RedoButton.IsEnabled = false;
+        _resolvedCells.Clear();
+        Sheet.InvalidateVisual();
+        RefreshLabPreview();
+        _draftTimer.Stop();
+        _draftTimer.Start();
+    }
+
+    private void CommitDraft()
+    {
+        if (_draft is not { } settings || _draftTarget is not { } target) return;
+        _draftTimer.Stop();
+        _sliderHeld = false;
+        _draft = null;
+        _draftTarget = null;
+        _resolvedCells.Clear();
+        var state = CurrentState(target);
+        var next = state.Change(settings, _draftLabel);
+        if (!ReferenceEquals(state, next)) _vm.Change(Development.Set(_vm.Project, target, next));
+    }
+
+    private async Task<bool> LabAction(string action)
+    {
+        switch (action)
+        {
+            case "lab": OpenDevelopment(true); break;
+            case "compareAfter": SetCompareMode(0); break;
+            case "compareSide": SetCompareMode(1); break;
+            case "compareSplit": SetCompareMode(2); break;
+            case "developHere": OpenDevelopment(false); break;
+            case "autoNatural": await ApplyAuto(AutoMode.Natural, true, [EnsureTarget()]); break;
+            case "autoOptions": await AutoDialog(); break;
+            case "lutLibrary": await ShowLutLibrary(); break;
+            case "films": FilmDialog(); break;
+            case "presets": await PresetDialog(); break;
+            case "curves": CurveDialog(); break;
+            case "variants": VariantDialog(); break;
+            case "copyDev": CopyDevelopment(); break;
+            case "pasteDev": PasteDevelopment(); break;
+            case "resetDev": SetDevelopment(_ => DevelopSettings.Empty, "Développement réinitialisé"); break;
+            case "proof": ProofDialog(); break;
+            case "plugins": await PluginsDialog(); break;
+            case "externalEditor": await OpenExternal(); break;
+            case "externalReturn": await ReturnExternal(); break;
+            case "xmp": ImportXmp(); break;
+            default: return false;
+        }
+        return true;
+    }
+
+    private void RefreshLabPreview()
+    {
+        if (!_inLab)
+        {
+            _previewTimer.Stop();
+            _previewCancel?.Cancel();
+            return;
+        }
+        _previewTimer.Stop();
+        _previewTimer.Start();
+    }
+
+    private async Task RenderLabPreview()
+    {
+        if (!_inLab) return;
+        if (!TryAnchor(out var photo, out var page, out var cell))
+        {
+            LabEmpty.Visibility = Visibility.Visible;
+            LabTitle.Text = "";
+            _originalPixels = _comparisonPixels = null;
+            _lastPreview = null;
+            LabOriginal.Source = LabResult.Source = null;
+            return;
+        }
+        var recipe = Development.Resolve(_vm.Project, photo, page, cell, _draftTarget, _draft);
+        var profile = _proofProfile;
+        var display = _displayProfile;
+        var compare = _compareVariant;
+        var signature = (photo.Path, photo.Turns, recipe.Key, profile, compare);
+        if (_lastPreview == signature) return;
+        _previewCancel?.Cancel();
+        using var control = new CancellationTokenSource();
+        _previewCancel = control;
+        var cancel = control.Token;
+        var cached = _previewSource;
+        var beforeRecipe = compare is null ? Development.Identity :
+            Development.Resolve(_vm.Project, photo, page, cell, Target(), compare);
+        LabEmpty.Visibility = Visibility.Collapsed;
+        LabTitle.Text = photo.Name;
+        LabStatus.Text = "Rendu…";
+        try
+        {
+            var rendered = await Task.Run(() =>
+            {
+                var input = cached is { } c && c.Path == photo.Path && c.Orientation == photo.Orientation ? c.Input :
+                    LinearCodec.Decode(photo, 1440, cancel);
+                var result = DevelopEngine.Apply(input, recipe, cancel);
+                using var original = LinearCodec.Encode(input, cancel);
+                using var variant = compare is null ? null : LinearCodec.Encode(DevelopEngine.Apply(input, beforeRecipe, cancel), cancel);
+                using var after = LinearCodec.Encode(result, cancel);
+                var unchanged = LabBitmap(original, photo.Turns);
+                var old = variant is null ? unchanged : LabBitmap(variant, photo.Turns);
+                var adjusted = LabBitmap(after, photo.Turns);
+                string? proofError = null;
+                if (profile is not null)
+                {
+                    try { adjusted = Profiles.Proof(adjusted, profile); }
+                    catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
+                    { proofError = ex.Message; }
+                }
+                if (display is not null)
+                {
+                    try { unchanged = Profiles.Display(unchanged, display); old = Profiles.Display(old, display); adjusted = Profiles.Display(adjusted, display); }
+                    catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
+                    { proofError ??= ex.Message; }
+                }
+                return (input, unchanged, old, adjusted, stats: AutoEnhance.Analyze(result), proofError);
+            }, cancel);
+            if (cancel.IsCancellationRequested || !_inLab) return;
+            _previewSource = (photo.Path, photo.Orientation, rendered.input);
+            _lastPreview = signature;
+            _originalPixels = rendered.unchanged;
+            _comparisonPixels = rendered.old;
+            LabResult.Source = rendered.adjusted;
+            _lastAnalysis = rendered.stats;
+            if (_histogram is not null) _histogram.Set(rendered.stats);
+            LabStatus.Text = rendered.proofError is { } error ? "Épreuve ICC · " + error :
+                $"{photo.Width} × {photo.Height} px · noirs {rendered.stats.ClippedBlack:P1} · blancs {rendered.stats.ClippedWhite:P1}" +
+                (profile is null ? "" : " · épreuve ICC");
+            CompareChanged(this, new RoutedEventArgs());
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            if (!cancel.IsCancellationRequested) LabStatus.Text = e.Message;
+        }
+        finally
+        {
+            if (_previewCancel == control) _previewCancel = null;
+        }
+    }
+
+    private static BitmapSource LabBitmap(SkiaSharp.SKBitmap bitmap, int turns)
+    {
+        var source = Imaging.Wpf(bitmap);
+        if (turns == 0) return source;
+        var rotated = new TransformedBitmap(source, new RotateTransform(turns * 90));
+        rotated.Freeze();
+        return rotated;
+    }
+
+    private void SetCompareMode(int mode)
+    {
+        _compareMode = mode;
+        CompareChanged(this, new RoutedEventArgs());
+    }
+
+    private void CompareChanged(object sender, RoutedEventArgs e)
+    {
+        if (LabResult is null || LabDivider is null || CompareSplit is null || CompareAfter is null) return;
+        var mode = _compareMode;
+        var buttons = new[] { CompareAfter, CompareSide, CompareSeparator };
+        for (var i = 0; i < buttons.Length; i++) buttons[i].BorderBrush = (Brush)FindResource(mode == i ? "Muted" : "Line");
+        var side = mode == 1 && !_holdOriginal;
+        var split = mode == 2 && !_holdOriginal;
+        Grid.SetColumn(LabResult, side ? 1 : 0);
+        Grid.SetColumnSpan(LabOriginal, side ? 1 : 2);
+        Grid.SetColumnSpan(LabResult, side ? 1 : 2);
+        LabOriginal.Source = _holdOriginal ? _originalPixels : _comparisonPixels;
+        LabOriginal.Visibility = side || split || _holdOriginal ? Visibility.Visible : Visibility.Collapsed;
+        LabResult.Visibility = _holdOriginal ? Visibility.Collapsed : Visibility.Visible;
+        CompareSplit.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
+        LabDivider.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
+        var boundary = Math.Max(0, LabImages.ActualWidth) * CompareSplit.Value / 100;
+        var origin = split && LabResult.IsLoaded ? LabResult.TranslatePoint(new Point(0, 0), LabImages).X : 0;
+        var left = Math.Clamp(boundary - origin, 0, LabResult.ActualWidth);
+        LabResult.Clip = split ? new RectangleGeometry(new Rect(left, 0,
+            Math.Max(0, LabResult.ActualWidth - left), Math.Max(0, LabResult.ActualHeight))) : null;
+        LabDivider.Margin = new Thickness(boundary, 0, 0, 0);
+    }
+
+    private void HoldOriginal(object sender, MouseButtonEventArgs e)
+    {
+        _holdOriginal = true;
+        OriginalHold.CaptureMouse();
+        CompareChanged(this, e);
+        e.Handled = true;
+    }
+
+    private void ReleaseOriginal(object sender, RoutedEventArgs e)
+    {
+        if (!_holdOriginal) return;
+        _holdOriginal = false;
+        OriginalHold.ReleaseMouseCapture();
+        CompareChanged(this, e);
+    }
+
+    private async Task AutoDialog()
+    {
+        var target = EnsureTarget();
+        using var form = new Form(this, "Amélioration automatique");
+        var mode = form.Choice("Mode", Enum.GetValues<AutoMode>(), AutoMode.Natural);
+        var batch = form.Choice("Appliquer à", new[] { "Photo active", "Sélection", "Page active", "Tout le document" }, "Photo active");
+        var balance = form.Flag("Corriger la balance des blancs si fiable", true);
+        if (form.Show()) await ApplyAuto((AutoMode)mode.SelectedItem, balance.IsChecked == true, Targets(target, batch.SelectedIndex));
+    }
+
+    private DevelopTarget[] Targets(DevelopTarget current, int range)
+    {
+        if (range == 0) return [current];
+        IEnumerable<DevelopTarget> PageTargets(Page p, bool selected) => Geometry.Cells(p)
+            .Where(c => !selected || _vm.Cells.Contains(c.Id))
+            .Select(c => (c, placement: p.Placements.GetValueOrDefault(c.Id)))
+            .Where(x => x.placement?.PhotoId.HasValue == true && !Locked(p, x.c))
+            .Select(x => new DevelopTarget(DevelopScope.Occurrence, x.placement!.PhotoId!.Value, p.Id, x.c.Id, x.c.Region.Group));
+        if (range == 1)
+        {
+            if (current.Scope == DevelopScope.Occurrence && _vm.Cells.Count > 0) return [.. PageTargets(_vm.Page, true)];
+            var selected = SelectedPhotos();
+            return selected.Length > 0 ? [.. selected.Select(p => new DevelopTarget(DevelopScope.Source, p.Id))] : [current];
+        }
+        if (range == 2) return [.. PageTargets(_vm.Page, false)];
+        var all = _vm.Project.Pages.SelectMany(p => PageTargets(p, false)).ToArray();
+        var used = _vm.Project.Pages.SelectMany(p => p.Placements.Values).Select(p => p.PhotoId).OfType<Guid>().ToHashSet();
+        return [.. all, .. _vm.Project.Photos.Where(p => !used.Contains(p.Id)).Select(p => new DevelopTarget(DevelopScope.Source, p.Id))];
+    }
+
+    private async Task ApplyAuto(AutoMode mode, bool balanceWhite, DevelopTarget[] targets)
+    {
+        if (targets.Length == 0) { Notice("Aucune photo disponible dans cette sélection"); return; }
+        if (targets.Length == 1 && targets[0].Scope is DevelopScope.Group or DevelopScope.Document)
+        {
+            Notice("Choisissez Source ou Occurrence pour analyser chaque photo individuellement");
+            return;
+        }
+        _vm.Change(await AutoProject(_vm.Project, mode, balanceWhite, targets));
+        Notice($"AUTO {mode.ToString().ToUpperInvariant()} · {targets.Length} réglage(s) appliqué(s)");
+    }
+
+    private async Task<Project> AutoProject(Project snapshot, AutoMode mode, bool balanceWhite, DevelopTarget[] targets)
+    {
+        var photos = snapshot.Photos.ToDictionary(p => p.Id);
+        var proposals = await Work($"AUTO {mode.ToString().ToUpperInvariant()} · analyse de {targets.Select(t => t.PhotoId).Distinct().Count()} photo(s)…", () =>
+        {
+            var plans = new Dictionary<Guid, ImmutableDictionary<Parameter, double>>();
+            foreach (var id in targets.Select(t => t.PhotoId).Distinct())
+            {
+                var input = LinearCodec.Decode(photos[id], 600);
+                plans.Add(id, AutoEnhance.Propose(AutoEnhance.Analyze(input), mode, balanceWhite));
+            }
+            return plans;
+        });
+        foreach (var t in targets.Distinct())
+        {
+            var old = Development.Get(snapshot, t) ?? DevelopState.New;
+            snapshot = Development.Set(snapshot, t, old.Change(old.Settings.Auto(proposals[t.PhotoId], mode), $"AUTO {mode.ToString().ToUpperInvariant()}"));
+        }
+        return snapshot;
+    }
+
+    private void FilmDialog()
+    {
+        var target = EnsureTarget();
+        var current = Settings(target);
+        using var form = new Form(this, "Simulations argentiques");
+        var profiles = new ListBox { Height = 300 };
+        foreach (var p in FilmLibrary.Profiles)
+        {
+            var item = new ListBoxItem { Content = p.Name + "  ·  " + p.Category, Tag = p };
+            profiles.Items.Add(item);
+            if (p.Name == current.Film) profiles.SelectedItem = item;
+        }
+        if (profiles.SelectedIndex < 0) profiles.SelectedIndex = 0;
+        form.Add(profiles);
+        var intensity = form.Number("Intensité (%)", current.Values?.GetValueOrDefault(Parameter.FilmAmount, 100) ?? 100);
+        if (form.Show() && profiles.SelectedItem is ListBoxItem { Tag: FilmRecipe profile })
+        {
+            SetDevelopment(s => profile.Apply(s).Set(Parameter.FilmAmount, intensity.Value(0, 100)), profile.Name);
+        }
+    }
+}

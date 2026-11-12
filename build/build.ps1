@@ -4,7 +4,8 @@ param(
     [string] $Configuration = 'Release',
     [switch] $Publish,
     [switch] $NoRestore,
-    [string] $Sdk
+    [string] $Sdk,
+    [string] $Output = 'publish/phase2-win-x64'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,15 +30,15 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "dotnet a échoué ($LASTEXITCODE) : $args" }
     }
     if (!$NoRestore) {
-        Invoke-CadraDotnet restore CADRA.slnx --configfile (Join-Path $projectRoot 'NuGet.Config')
+        Invoke-CadraDotnet restore CADRA.slnx --configfile (Join-Path $projectRoot 'NuGet.Config') '-m:1' '-nr:false'
     }
     Invoke-CadraDotnet build CADRA.slnx -c $Configuration --no-restore '-m:1' '-nr:false' '-p:UseSharedCompilation=false'
-    Invoke-CadraDotnet "tests/bin/$Configuration/net10.0-windows/CADRA.Tests.dll" 'artifacts/qa'
+    Invoke-CadraDotnet "tests/bin/$Configuration/net10.0-windows/CADRA.Tests.dll" 'artifacts/qa-phase2'
     if ($Publish) {
         if (!$NoRestore) {
-            Invoke-CadraDotnet restore src/App/CADRA.csproj --configfile (Join-Path $projectRoot 'NuGet.Config') -r win-x64 '-p:SelfContained=true'
+            Invoke-CadraDotnet restore src/App/CADRA.csproj --configfile (Join-Path $projectRoot 'NuGet.Config') -r win-x64 '-p:SelfContained=true' '-m:1' '-nr:false'
         }
-        $destination = Join-Path $projectRoot 'publish/win-x64'
+        $destination = [IO.Path]::GetFullPath($Output, $projectRoot)
         Invoke-CadraDotnet publish src/App/CADRA.csproj -c $Configuration -r win-x64 --self-contained true --no-restore -o $destination '-m:1' '-nr:false' '-p:UseSharedCompilation=false'
         & (Join-Path $PSScriptRoot 'notices.ps1') -Destination (Join-Path $destination 'Licences') -Sdk $Sdk
         Get-FileHash -Algorithm SHA256 (Join-Path $destination 'CADRA.exe')

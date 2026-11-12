@@ -10,7 +10,7 @@ using Cadra.Core;
 using SkiaSharp;
 using Geometry = Cadra.Core.Geometry;
 
-internal static class Program
+internal static partial class Program
 {
     private static int _passed;
     private static int _failed;
@@ -19,6 +19,7 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args.Contains("--printers")) return Printers();
+        if (args.FirstOrDefault() == "--references") return References(args);
         var root = Path.GetFullPath(args.FirstOrDefault() ?? Path.Combine("artifacts", "qa"));
         Directory.CreateDirectory(root);
         var inputs = Path.Combine(root, "photos");
@@ -247,6 +248,7 @@ internal static class Program
             File.WriteAllText(mask, """<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50"/></svg>""");
             Throws<InvalidDataException>(() => Imaging.ReadMask(mask, new Frame()));
         });
+        if (project is not null && photos.Length == 100) Phase2(root, photos, project);
         Console.WriteLine($"{_passed} réussi(s), {_failed} en échec.");
         return _failed == 0 ? 0 : 1;
     }

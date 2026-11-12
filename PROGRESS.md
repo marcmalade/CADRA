@@ -2,12 +2,17 @@
 
 ## 11 novembre 2026 · Phase 1
 
-- Création de la solution WPF/.NET 10 et du moteur SkiaSharp CPU. Le modèle travaille en millimètres et conserve les originaux.
-- Analyse de LAYR et portage des principes de stockage portable, de récupération et d’historique par geste.
-- Mise en place des imports, du canevas, des grilles, des subdivisions et zones libres, des cadres, de la bibliothèque de 43 modèles intégrés, de la pagination et des repères de découpe.
-- Vérification du flux avec 100 images synthétiques et validation du redémarrage depuis une sauvegarde automatique après un arrêt forcé.
-- Lecture des deux files HP DeskJet 3700 et de leurs marges A4 en portrait.
-- Préparation séparée de 50 LUTs parmi 9 964 fichiers, avec 18 LUTs personnelles utilisées comme corpus de test.
-- Publication autonome Windows x64 dans `publish/win-x64`. Rapport de tests et licences livrés avec la solution.
+- Création de la solution WPF/.NET 10 et du moteur SkiaSharp CPU en millimètres.
+- Reprise des principes de LAYR pour l’archive portable, la récupération et l’historique.
+- Importation, 43 modèles, canevas, grilles, subdivisions, masques, pagination et repères de coupe.
+- Parcours vérifié sur 100 images, récupération après arrêt forcé et lecture des capacités HP DeskJet 3700 pour l’A4.
+- Jalon Git `v0.1.0-phase1`, publication sous `publish/win-x64`.
 
-Le travail de développement s’arrête au jalon de la phase 1. La feuille de route conserve les tâches du laboratoire photo et de l’impression avancée.
+## 12 novembre 2026 · Phase 2
+
+- Développement réversible en RVB linéaire avec réglages par occurrence, source, groupe et document.
+- Laboratoire **Ajuster**, aperçu avant/après, cinq modes AUTO, 20 simulations originales, presets, historique et variantes.
+- Index existant repris sans nouveau balayage de `others`. 50 LUTs classées en six catégories, 18 personnelles accessibles séparément.
+- Archives v2 avec LUTs incorporées, lecture des projets v1, lecture des profils ICC, épreuve dans Ajuster et filtre .NET en processus séparé.
+- Contrôle des couleurs, rendu des références et validation des workflows dans la version autonome.
+- Publication sous `publish/phase2-win-x64`. La phase 3 reste à ouvrir.

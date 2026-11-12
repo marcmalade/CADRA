@@ -136,7 +136,7 @@ public partial class MainWindow
             Math.Max(1, (int)Math.Ceiling(page.Paper.Height * ppm)), SKColorType.Bgra8888, SKAlphaType.Premul);
         using var canvas = new SKCanvas(bitmap);
         canvas.Scale((float)ppm);
-        PageRenderer.Draw(canvas, page, new Dictionary<Guid, Photo>(), (_, _) => null, ppm, new(Rulers: false, Printable: false));
+        PageRenderer.Draw(canvas, page, new Dictionary<Guid, Photo>(), (_, _, _) => null, ppm, new(Rulers: false, Printable: false));
         return bitmap;
     }
 }

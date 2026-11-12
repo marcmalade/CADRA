@@ -13,7 +13,7 @@ public static class Pagination
         foreach (var page in document.Pages)
         {
             var locked = Geometry.Cells(page).Where(c => c.Region.Locked).Select(c => c.Id).ToHashSet();
-            var keep = page.Placements.Where(k => k.Value.Locked || locked.Contains(k.Key) ||
+            var keep = page.Placements.Where(k => k.Value.Locked || locked.Contains(k.Key) || k.Value.PhotoId.HasValue && k.Value.Development is not null ||
                 document.Flow == Flow.Hybrid && (k.Value.PhotoId.HasValue || k.Value.Manual)).ToImmutableDictionary();
             if (page.Generated && !page.Edited && keep.IsEmpty && locked.Count == 0) continue;
             foreach (var placement in keep.Values)

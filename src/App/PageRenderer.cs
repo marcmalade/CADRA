@@ -1,5 +1,6 @@
 using System.IO;
 using Cadra.Core;
+using Cadra.Lab;
 using SkiaSharp;
 
 namespace Cadra;
@@ -12,8 +13,8 @@ public static class PageRenderer
     private static SKRect Rect(Box b) => new((float)b.X, (float)b.Y, (float)b.Right, (float)b.Bottom);
 
     public static void Draw(SKCanvas canvas, Page page, IReadOnlyDictionary<Guid, Photo> photos,
-        Func<Photo, int, SKBitmap?> load, double pixelsPerMm, ViewOptions? view = null,
-        IReadOnlySet<Guid>? selection = null)
+        Func<Photo, int, ResolvedDevelopment?, SKBitmap?> load, double pixelsPerMm, ViewOptions? view = null,
+        IReadOnlySet<Guid>? selection = null, Func<Cell, Photo, ResolvedDevelopment?>? develop = null)
     {
         var paper = page.Paper.Bounds;
         using var paint = new SKPaint { IsAntialias = true };
@@ -49,8 +50,9 @@ public static class PageRenderer
             {
                 var maxEdge = Math.Max(cell.Inner.W, cell.Inner.H) * Math.Max(1, placement!.Zoom) * pixelsPerMm;
                 var desired = (int)Math.Clamp(Math.Ceiling(maxEdge), 128, 12000);
-                var bitmap = load(photo, desired);
-                if (bitmap is not null) DrawPhoto(canvas, photo, bitmap, placement, cell.Inner, inner);
+                var recipe = develop?.Invoke(cell, photo);
+                var bitmap = load(photo, desired, recipe);
+                if (bitmap is not null) DrawPhoto(canvas, photo, bitmap, placement, cell.Inner, inner, recipe);
                 else if (view is { Clean: false }) Guide(canvas, cell.Inner, paint, SKColors.DarkGray, pixelsPerMm);
             }
 
@@ -113,15 +115,17 @@ public static class PageRenderer
         canvas.Restore();
     }
 
-    private static void DrawPhoto(SKCanvas canvas, Photo photo, SKBitmap bitmap, Placement placement, Box area, SKPath clip)
+    private static void DrawPhoto(SKCanvas canvas, Photo photo, SKBitmap bitmap, Placement placement, Box area, SKPath clip, ResolvedDevelopment? recipe)
     {
         var angle = placement.Degrees + 90d * photo.Turns;
-        if (placement.AutoRotate && (photo.Aspect >= 1) != (area.Aspect >= 1)) angle += 90;
+        var (physicalW, physicalH) = DevelopEngine.PhotoDimensions(photo.Width, photo.Height, recipe);
+        var aspect = photo.Turns % 2 == 0 ? physicalW / physicalH : physicalH / physicalW;
+        if (placement.AutoRotate && (aspect >= 1) != (area.Aspect >= 1)) angle += 90;
         var radians = angle * Math.PI / 180;
         var sin = Math.Abs(Math.Sin(radians));
         var cos = Math.Abs(Math.Cos(radians));
         var crop = placement.Fit == FitMode.Crop ? placement.Crop ?? new(0, 0, 1, 1) : new Box(0, 0, 1, 1);
-        double width = photo.Width * crop.W, height = photo.Height * crop.H;
+        double width = physicalW * crop.W, height = physicalH * crop.H;
         var scale = placement.Fit switch
         {
             FitMode.OriginalSize => 25.4 / (photo.DpiX > 0 ? photo.DpiX : 300),
@@ -238,7 +242,7 @@ public static class PageRenderer
         }
     }
 
-    public static SKBitmap Raster(Page page, IReadOnlyDictionary<Guid, Photo> photos, int dpi)
+    public static SKBitmap Raster(Page page, IReadOnlyDictionary<Guid, Photo> photos, int dpi, Project? project = null)
     {
         var ppm = dpi / 25.4;
         var width = (int)Math.Round(page.Paper.Width * ppm);
@@ -246,20 +250,22 @@ public static class PageRenderer
         if ((long)width * height > 65_000_000)
             throw new InvalidOperationException("Dimensions ou DPI trop élevés pour ce rendu.");
         var output = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        var loaded = new Dictionary<Guid, SKBitmap>();
+        var loaded = new Dictionary<(Guid, string), SKBitmap>();
         try
         {
             // Render one source at a time to keep memory independent of the number of cells.
             using var canvas = new SKCanvas(output);
             canvas.Scale((float)ppm);
-            Draw(canvas, page, photos, (photo, desired) =>
+            Draw(canvas, page, photos, (photo, desired, recipe) =>
             {
-                if (loaded.TryGetValue(photo.Id, out var current)) return current;
+                var key = (photo.Id, recipe?.Key ?? "");
+                if (loaded.TryGetValue(key, out var current)) return current;
                 foreach (var b in loaded.Values) b.Dispose();
                 loaded.Clear();
                 if (!File.Exists(photo.Path)) throw new FileNotFoundException("Photo manquante", photo.Path);
-                return loaded[photo.Id] = Imaging.Load(photo, Math.Max(desired, Math.Max(photo.Width, photo.Height)));
-            }, ppm);
+                                var sourceEdge = Math.Max(photo.Width, photo.Height);
+                return loaded[key] = DevelopEngine.Render(photo, Math.Min(sourceEdge, desired * 2), recipe);
+            }, ppm, develop: project is null ? null : (cell, photo) => Development.Resolve(project, photo, page, cell));
             return output;
         }
         catch

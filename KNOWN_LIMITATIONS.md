@@ -1,8 +1,10 @@
-# Limites connues de CADRA 0.1
+# Limites connues de CADRA 0.2
 
-- HEIC/HEIF et RAW dépendent du codec Windows installé et du modèle de fichier. La phase 1 exploite l’image que fournit Windows. Un pipeline RAW avec dématriçage et traitement haute précision relève du laboratoire photo. Les TIFF 16 bits sont décodés et les originaux conservés. L’aperçu et le PNG de cette version sont en 8 bits.
-- Le masque SVG prend en charge un seul tracé avec un `viewBox` optionnel. Les transformations, groupes, styles et documents multipaths nécessitent un importateur SVG plus complet.
-- Les marges de composition, les guides et la géométrie imprimable sont stockés par page. Le pilote actif est interrogé au moment de l’envoi. L’impression de phase 1 cible la page active, avec le dialogue Windows, au format exact et à 300 DPI.
-- Les profils ICC sont relevés à l’import lorsque les métadonnées ou WIC les exposent. Les conversions d’épreuve écran, les profils papier et la calibration de l’imprimante appartiennent aux phases suivantes.
-- Le catalogue local de LUTs a été établi à partir de mesures sur des sondes RGB. L’espace d’entrée doit être vérifié pour chaque fichier dont le producteur ne l’indique pas. Les LUTs restent dans le dossier local et hors de l’exécutable.
-- La publication est un dossier autonome Windows x64. `CADRA.exe` s’ouvre directement depuis ce dossier. La version est destinée aux tests locaux et ne porte pas de signature de distribution.
+- HEIC/HEIF et RAW dépendent du codec Windows et du modèle de fichier. Le développement utilise les données décodées disponibles. Les TIFF 16 bits conservent leur précision dans la chaîne de développement. Le PNG de planche et l’impression de page active restent en 8 bits.
+- Les corrections optiques de phase 2 sont manuelles. Les simulations argentiques sont des interprétations originales. AUTO est statistique et mesure les couleurs et les tons de l’image. Le contrôle visuel a couvert quatre références.
+- Le masque SVG de cadre prend en charge un seul tracé et un `viewBox` optionnel. Les masques de développement sont radiaux, linéaires ou fondés sur la luminance.
+- Les LUTs utilisent les valeurs sRGB encodées et le domaine déclaré. Une LUT technique conçue pour un signal caméra exige la préparation adaptée à son espace d’entrée. CLF et OpenColorIO ne sont pas intégrés. La continuité des axes d’un HaldCLUT est vérifiée selon des critères structurels.
+- Les profils écran et l’épreuve ICC concernent la vue Ajuster. Le chemin RVB a été vérifié. La prise en charge d’un profil CMJN dépend de WIC. L’épreuve matérielle, le gamut et la calibration du support restent à vérifier.
+- Les extensions d’image .NET utilisent l’API CADRA v1. OpenFX a été étudié. L’adaptateur G’MIC CLI nécessite le programme externe, absent du banc de test. L’import XMP couvre un sous-ensemble de réglages.
+- L’impression disponible vise la page active, avec le dialogue Windows et une géométrie à taille réelle. La préparation avancée et les exports multipages sont au périmètre de la phase 3.
+- La publication est un dossier Windows x64 autonome destiné à un usage local. L’exécutable et ses dépendances doivent rester ensemble.

@@ -1,27 +1,27 @@
 # CADRA
 
-CADRA est un atelier Windows de composition de planches photographiques. La version 0.1 couvre les documents, l’importation, la mise en page et la pagination.
+CADRA est un atelier Windows de composition et de développement photographique. La version 0.2 ajoute le laboratoire photo à la composition et à la pagination.
 
 ## Lancer
 
-Ouvrir `publish/win-x64/CADRA.exe` sous Windows 11 x64. Conserver les fichiers du dossier ensemble. L’application publiée embarque les runtimes .NET et WPF. Elle fonctionne en local.
+Ouvrir `publish/phase2-win-x64/CADRA.exe` sous Windows 11 x64. Conserver les fichiers du dossier ensemble. La publication autonome embarque .NET et WPF.
 
-1. Importer des photos ou un dossier dans **Photos**. Le glisser-déposer depuis l’Explorateur et le collage d’images sont disponibles.
+1. Importer des photos, un dossier ou un projet `.cadra`.
 2. Dans **Composer**, choisir **Grille…** ou **Modèles…**. Cliquer **Paginer** ou placer les photos depuis la bande de miniatures.
-3. Cliquer sur une zone pour choisir son format, son masque ou son cadrage. Ctrl+clic sélectionne plusieurs zones. Alt+glisser déplace le cadrage et Maj+glisser échange deux photos.
-4. Enregistrer en `.cadra`. Une copie portable incorpore les octets des sources. Le menu **Fichier** permet aussi de relocaliser les sources liées.
-5. Utiliser **Aperçu** pour voir le rendu propre. Pour afficher la zone réelle du pilote, ouvrir **Format, marges et repères… → Lire les marges du pilote…** et choisir l’imprimante.
+3. Double-cliquer sur une photo pour ouvrir **Ajuster**. Choisir la portée **Cette occurrence** pour développer uniquement le placement sélectionné, ou **Source partagée** pour partager les réglages de la photo.
+4. Modifier les réglages, lancer **AUTO NATURAL**, ajouter une LUT ou une simulation argentique. **Côte à côte** et **Séparateur** affichent la comparaison. **Composer** retrouve la page et son zoom.
+5. Enregistrer en `.cadra`. Les LUTs utilisées sont embarquées. Une copie portable incorpore aussi les octets des photos.
 
-Les commandes **Exporter la page en PNG** et **Imprimer la page** utilisent le moteur de composition. L’impression de la page active demande un format et une orientation compatibles dans le dialogue Windows, puis confirme l’envoi à taille réelle.
+La bibliothèque de LUTs charge la sélection classée et le dossier personnel au premier accès. Les dossiers peuvent être configurés via `CADRA_LUT_ROOT`. Le menu **Fichier** permet de relocaliser les sources, d’exporter la page en PNG ou de lancer le dialogue Windows pour la page active. **Format, marges et repères… → Lire les marges du pilote…** importe la zone imprimable déclarée.
 
 ## Compiler et tester
 
-Installer le SDK .NET 10 x64 ou utiliser le SDK local installé pendant cette livraison. Depuis la racine du projet dans PowerShell :
+Utiliser le SDK .NET 10 x64 ou le SDK local installé pendant le développement. Depuis la racine du dépôt dans PowerShell :
 
 ```powershell
 .\build\build.ps1 -Publish
 ```
 
-Le script restaure les paquets officiels, compile la solution, exécute les tests et publie la version autonome avec ses licences. Les tests fabriquent leurs images dans `artifacts/qa`. La solution est `CADRA.slnx`.
+Le script restaure les paquets, compile la solution, exécute les tests et publie le dossier autonome avec ses licences. Les tests génèrent leur corpus sous `artifacts/qa-phase2`. Le test sur les 50 LUTs et les 18 personnelles utilise la bibliothèque locale lorsqu’elle est accessible.
 
-Les détails de l’architecture et du format sont dans [ARCHITECTURE.md](ARCHITECTURE.md). Voir aussi [TEST_REPORT.md](TEST_REPORT.md), [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) et [docs/LICENCES.md](docs/LICENCES.md).
+[Guide du développement](docs/DEVELOPPEMENT.md) · [Catalogue des LUTs](docs/LUTS.md) · [Extensions](docs/EXTENSIONS.md) · [Architecture](ARCHITECTURE.md) · [Tests](TEST_REPORT.md) · [Limites connues](KNOWN_LIMITATIONS.md) · [Licences](docs/LICENCES.md)

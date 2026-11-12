@@ -8,7 +8,7 @@ namespace Cadra;
 
 public sealed record Preferences(int AutosaveSeconds = 45, int HistoryDepth = 60,
     double InspectorWidth = 274, double FilmHeight = 122, bool Inspector = true, bool Film = true,
-    ViewOptions? View = null, string[]? Recent = null);
+    ViewOptions? View = null, string[]? Recent = null, bool DisplayIcc = false, string? ProofIcc = null);
 
 public sealed class Workspace : ObservableObject
 {

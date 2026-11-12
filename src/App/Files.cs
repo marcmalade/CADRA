@@ -53,6 +53,7 @@ public partial class MainWindow
 
     private async Task<bool> CanLeave()
     {
+        CommitDraft();
         await WaitForCheckpoint();
         if (!_vm.Dirty) return true;
         var answer = MessageBox.Show(this, "Enregistrer les modifications du projet ?", "CADRA",
@@ -306,9 +307,10 @@ public partial class MainWindow
         if (file is null) return;
         var page = _vm.Page;
         var photos = _vm.Photos;
+        var project = _vm.Project;
         await Work("Rendu de la page…", () =>
         {
-            using var raster = PageRenderer.Raster(page, photos, dpi);
+            using var raster = PageRenderer.Raster(page, photos, dpi, project);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(Imaging.Wpf(raster, dpi)));
             ProjectStore.Atomic(file, encoder.Save);
@@ -321,6 +323,7 @@ public partial class MainWindow
     {
         var page = _vm.Page;
         var photos = _vm.Photos;
+        var project = _vm.Project;
         var dialog = new PrintDialog();
         if (dialog.ShowDialog() != true) return;
         var ticket = dialog.PrintTicket;
@@ -334,7 +337,7 @@ public partial class MainWindow
         if (!Confirm($"Imprimer la page {_vm.Index + 1} à 100 % sur {dialog.PrintQueue.Name} ?")) return;
         var rendered = await Work("Préparation du tirage…", () =>
         {
-            using var raster = PageRenderer.Raster(page, photos, 300);
+            using var raster = PageRenderer.Raster(page, photos, 300, project);
             return Imaging.Wpf(raster, 300);
         });
         var printPage = new FixedPage { Width = mediaW, Height = mediaH };

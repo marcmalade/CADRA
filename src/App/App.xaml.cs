@@ -13,6 +13,11 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.FirstOrDefault() == "--cadra-filter-v1")
+        {
+            Shutdown(Cadra.Lab.ExtensionRunner.Worker(e.Args));
+            return;
+        }
         try
         {
             Directory.CreateDirectory(ProfilePath);

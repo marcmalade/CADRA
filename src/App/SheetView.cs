@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Cadra.Core;
+using Cadra.Lab;
 using Geometry = Cadra.Core.Geometry;
 using Page = Cadra.Core.Page;
 using SkiaSharp;
@@ -23,6 +24,8 @@ public sealed class SheetView : FrameworkElement
     public Action<Guid, Guid>? Exchange { get; set; }
     public Action? EditPlacement { get; set; }
     public Action? ViewChanged { get; set; }
+    public Func<Page, Cell, Photo, ResolvedDevelopment?>? Recipe { get; set; }
+    public Action<string>? RenderError { get; set; }
     private WriteableBitmap? _frame;
     private Box _sheet;
     private double _scale;
@@ -34,8 +37,9 @@ public sealed class SheetView : FrameworkElement
     private Guid? _swapFrom;
     private Dictionary<Guid, Box>? _startCells;
     private Dictionary<Guid, Box>? _drag;
-    private readonly Dictionary<(string, int), (SKBitmap? Image, long Used)> _cache = [];
-    private readonly HashSet<(string, int)> _pending = [];
+    private readonly Dictionary<(string Path, int Size, string Recipe), (SKBitmap? Image, long Used)> _cache = [];
+    private readonly Dictionary<(string Path, int Size, string Recipe), CancellationTokenSource> _pending = [];
+    private readonly HashSet<(string Path, int Size, string Recipe)> _requested = [];
     private readonly SemaphoreSlim _decode = new(3);
     private long _clock;
     private long _bytes;
@@ -64,8 +68,11 @@ public sealed class SheetView : FrameworkElement
             var canvas = surface.Canvas;
             canvas.Clear(SKColor.Parse("#222222"));
             canvas.Scale((float)dpi.DpiScaleX, (float)dpi.DpiScaleY);
+            _requested.Clear();
             if (View.MultiPage) DrawOverview(canvas);
             else DrawPage(canvas);
+            foreach (var pair in _pending.ToArray())
+                if (!_requested.Contains(pair.Key)) pair.Value.Cancel();
             canvas.Flush();
             _frame.AddDirtyRect(new Int32Rect(0, 0, width, height));
         }
@@ -88,7 +95,7 @@ public sealed class SheetView : FrameworkElement
         canvas.Save();
         canvas.Translate((float)_sheet.X, (float)_sheet.Y);
         canvas.Scale((float)_scale);
-        PageRenderer.Draw(canvas, page, vm.Photos, GetImage, _scale, View, vm.Cells);
+        PageRenderer.Draw(canvas, page, vm.Photos, GetImage, _scale, View, vm.Cells, (cell, photo) => Recipe?.Invoke(page, cell, photo));
         if (_drag is not null)
         {
             using var line = new SKPaint { Style = SKPaintStyle.Stroke, Color = SKColors.DimGray,
@@ -122,7 +129,7 @@ public sealed class SheetView : FrameworkElement
             canvas.Save();
             canvas.Translate((float)b.X, (float)b.Y);
             canvas.Scale((float)scale);
-            PageRenderer.Draw(canvas, page, vm.Photos, GetImage, scale, new(Clean: true));
+            PageRenderer.Draw(canvas, page, vm.Photos, GetImage, scale, new(Clean: true), develop: (cell, photo) => Recipe?.Invoke(page, cell, photo));
             canvas.Restore();
             paint.Color = i == vm.Index ? SKColors.White : SKColors.Silver;
             canvas.DrawText((i + 1).ToString(), (float)b.CenterX, (float)(view.Bottom + 17), SKTextAlign.Center, font, paint);
@@ -157,29 +164,40 @@ public sealed class SheetView : FrameworkElement
         }
     }
 
-    private SKBitmap? GetImage(Photo photo, int edge)
+    private SKBitmap? GetImage(Photo photo, int edge, ResolvedDevelopment? recipe)
     {
         var size = edge <= 224 ? 224 : edge <= 720 ? 720 : 1440;
-        var key = (photo.Path, size);
+        var key = (photo.Path, size, recipe?.Key ?? "");
+        _requested.Add(key);
         if (_cache.TryGetValue(key, out var found))
         {
             _cache[key] = (found.Image, ++_clock);
             return found.Image;
         }
-        if (_pending.Add(key)) _ = Decode(key, photo);
-        return _cache.GetValueOrDefault((photo.Path, 224)).Image;
+        if (!_pending.ContainsKey(key))
+        {
+            var job = new CancellationTokenSource();
+            _pending.Add(key, job);
+            _ = Decode(key, photo, recipe, job);
+        }
+        return _cache.GetValueOrDefault((photo.Path, 224, recipe?.Key ?? "")).Image ?? _cache.GetValueOrDefault((photo.Path, size, "")).Image;
     }
 
-    private async Task Decode((string Path, int Size) key, Photo photo)
+    private async Task Decode((string Path, int Size, string Recipe) key, Photo photo, ResolvedDevelopment? recipe, CancellationTokenSource job)
     {
-        await _decode.WaitAsync();
+        var acquired = false;
+        var cancellation = job.Token;
         try
         {
-            var bitmap = await Task.Run(() =>
+            await _decode.WaitAsync(cancellation);
+            acquired = true;
+            var (bitmap, error) = await Task.Run(() =>
             {
-                try { return Imaging.Load(photo, key.Size); }
-                catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+                try { return (DevelopEngine.Render(photo, key.Size, recipe, cancellation), (string?)null); }
+                catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return ((SKBitmap?)null, e.Message); }
             });
+            if (cancellation.IsCancellationRequested) { bitmap?.Dispose(); return; }
+            if (error is not null && File.Exists(photo.Path)) RenderError?.Invoke($"{photo.Name} · {error}");
             _cache[key] = (bitmap, ++_clock);
             if (bitmap is not null) _bytes += bitmap.ByteCount;
             while (_bytes > 170_000_000 || _cache.Count > 1800)
@@ -192,17 +210,20 @@ public sealed class SheetView : FrameworkElement
             }
             InvalidateVisual();
         }
+        catch (OperationCanceledException) { }
         finally
         {
             _pending.Remove(key);
-            _decode.Release();
+            if (acquired) _decode.Release();
+            job.Dispose();
+            if (cancellation.IsCancellationRequested) InvalidateVisual();
         }
     }
 
     private Point Mm(Point p) => new((p.X - _sheet.X) / _scale, (p.Y - _sheet.Y) / _scale);
-    private Cell? Hit(Point p)
+    private Cell? Hit(Point p, bool allowClean = false)
     {
-        if (State is null || _scale <= 0 || View.MultiPage || View.Clean) return null;
+        if (State is null || _scale <= 0 || View.MultiPage || View.Clean && !allowClean) return null;
         var q = Mm(p);
         return Geometry.Cells(State.Page).Reverse().FirstOrDefault(c => c.Bounds.Contains(q.X, q.Y));
     }
@@ -228,7 +249,17 @@ public sealed class SheetView : FrameworkElement
                 if (box.Contains(point.X, point.Y)) { State.SelectPage(page); View = View with { MultiPage = false }; ViewChanged?.Invoke(); break; }
             return;
         }
-        if (View.Clean) return;
+        if (View.Clean)
+        {
+            if (e.ClickCount == 2 && Hit(point, allowClean: true) is { } visible &&
+                State.Page.Placements.GetValueOrDefault(visible.Id)?.PhotoId.HasValue == true)
+            {
+                State.Cells.Clear();
+                State.Cells.Add(visible.Id);
+                EditPlacement?.Invoke();
+            }
+            return;
+        }
         var hit = Hit(point);
         var multi = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         if (!multi && (hit is null || !State.Cells.Contains(hit.Id))) State.Cells.Clear();

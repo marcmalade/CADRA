@@ -49,7 +49,7 @@ public enum Anchor { Center, TopLeft, Top, TopRight, Left, Right, BottomLeft, Bo
 
 public sealed record Photo(Guid Id, string Name, string Path, int Width, int Height, double DpiX, double DpiY,
     int Orientation = 1, string? Captured = null, string? Camera = null, string? Lens = null,
-    string? Profile = null, int Turns = 0, bool Favorite = false, int Repeat = 1, bool Embedded = false)
+    string? Profile = null, int Turns = 0, bool Favorite = false, int Repeat = 1, bool Embedded = false, DevelopState? Development = null)
 {
     public double Aspect => Math.Abs(Turns % 2) == 1 ? (double)Height / Width : (double)Width / Height;
 }
@@ -93,7 +93,7 @@ public sealed record Frame(Shape Shape = Shape.Rectangle, string Background = "#
 
 public sealed record Placement(Guid? PhotoId = null, FitMode Fit = FitMode.Fill, bool AutoRotate = false,
     double Zoom = 1, double OffsetX = 0, double OffsetY = 0, double Degrees = 0, bool Flip = false,
-    Anchor Anchor = Anchor.Center, bool Locked = false, bool Manual = false, Box? Crop = null);
+    Anchor Anchor = Anchor.Center, bool Locked = false, bool Manual = false, Box? Crop = null, DevelopState? Development = null);
 
 public sealed record Region(Guid Id, double Weight = 1, double? Exact = null, Axis Axis = Axis.Columns,
     ImmutableArray<Region> Children = default, Frame? Style = null, Insets Inset = default,
@@ -122,7 +122,9 @@ public sealed record Page(Guid Id, Paper Paper, Insets Margins, Insets Printable
             template ?? new("Cadre", Region.Leaf(), []), ImmutableDictionary<Guid, Placement>.Empty);
 }
 
-public sealed record Project(Guid Id, ImmutableArray<Photo> Photos, ImmutableArray<Page> Pages, Flow Flow = Flow.Auto)
+public sealed record Project(Guid Id, ImmutableArray<Photo> Photos, ImmutableArray<Page> Pages, Flow Flow = Flow.Auto,
+    DevelopState? Development = null, ImmutableDictionary<string, DevelopState>? GroupDevelopment = null,
+    ImmutableDictionary<string, LutSource>? Luts = null)
 {
     public static Project New() => new(Guid.NewGuid(), [], [Page.Create()]);
 }

@@ -12,6 +12,7 @@ public partial class MainWindow
     private void RefreshInspector()
     {
         Inspector.Children.Clear();
+        if (_panel == "Dev") { BuildDevelopmentInspector(); return; }
         void Text(string content, bool heading = false) => Inspector.Children.Add(new TextBlock
         {
             Text = content, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, heading ? 6 : 11),
@@ -39,6 +40,7 @@ public partial class MainWindow
                     (p.Lens is { Length: > 0 } ? "\n" + p.Lens : ""));
             }
             Button("Placer sur la page", "place");
+            Button("Développer…", "lab");
             Button("Informations et répétitions…", "photoInfo");
             Button("Pivoter de 90°", "rotatePhoto");
             Button(selected.All(p => p.Favorite) ? "Retirer des favoris" : "Basculer les favoris", "favorite");
@@ -62,6 +64,7 @@ public partial class MainWindow
                         $"\n{Math.Min(ph.Width / cell.Inner.W, ph.Height / cell.Inner.H) * 25.4:0} DPI indicatifs" : ""));
             Button("Dimensions et position…", "bounds");
             Button("Cadre et masque…", "frame");
+            if (current?.PhotoId.HasValue == true) Button("Développer…", "lab");
             Button("Placement de la photo…", "placement");
             Button("Subdiviser…", "split");
             if (selected.Length > 1) { Button("Fusionner", "merge"); Button("Aligner / distribuer…", "align"); Button("Grouper", "group"); }
@@ -108,6 +111,7 @@ public partial class MainWindow
         form.Text("Choisissez une grille ou un modèle puis cliquez sur Paginer. Glissez une ou plusieurs photos vers une zone. La première remplace le contenu de la zone, les suivantes occupent les zones libres.");
         form.Text("Cliquez sur une zone pour l’inspecter. Ctrl+clic ajoute une zone à la sélection. Glissez le cadre ou sa poignée pour le déplacer ou le redimensionner. Alt+glisser déplace le cadrage. Maj+glisser échange deux photos. Double-cliquez pour les réglages du placement.");
         form.Text("Subdiviser crée des bandes imbriquées. Enregistrez la géométrie comme modèle pour la réutiliser. Ctrl+Z annule et Ctrl+Y rétablit.");
+        form.Text("Dans Ajuster, choisissez la portée, modifiez la lumière ou la couleur et comparez avec l’original. AUTO propose des paramètres éditables.");
         form.Text("La molette zoome, le bouton du milieu déplace le canevas. Page précédente/suivante change de feuille. Ctrl+S enregistre et F11 bascule en plein écran.");
         form.Show();
     }
@@ -118,7 +122,7 @@ public partial class MainWindow
         var logo = new BitmapImage(new Uri("pack://application:,,,/Assets/logo.png"));
         form.Add(new Image { Source = logo, Stretch = Stretch.Uniform, MaxWidth = 245, MaxHeight = 130,
             HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 3, 0, 13) });
-        form.Text("CADRA 0.1 · Seventh Moon Labs");
+        form.Text("CADRA 0.2 · Seventh Moon Labs");
         form.Text("Composition photographique pour Windows. WPF et .NET, CommunityToolkit.Mvvm, SkiaSharp et MetadataExtractor.");
         form.Show();
     }
