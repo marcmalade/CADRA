@@ -30,6 +30,7 @@ public partial class MainWindow
 
     private async Task<bool> Save(bool choose, bool copy, bool portable)
     {
+        FlushZoneEdits();
         var path = !choose ? _vm.Path : null;
         path ??= SaveFile("Projet CADRA|*.cadra", AppTitle);
         if (path is null) return false;
@@ -52,6 +53,7 @@ public partial class MainWindow
 
     private async Task<bool> CanLeave()
     {
+        FlushZoneEdits();
         CommitDraft();
         await WaitForCheckpoint();
         if (!_vm.Dirty) return true;
@@ -76,7 +78,7 @@ public partial class MainWindow
         _recentMenu.IsEnabled = paths.Length > 0;
         foreach (var path in paths)
         {
-            var item = new MenuItem { Header = Path.GetFileNameWithoutExtension(path).Replace("_", "__"),
+            var item = new MenuItem { Header = Path.GetFileNameWithoutExtension(path).Replace("_", "__"), Tag = "recentProject",
                 ToolTip = path, Foreground = (Brush)FindResource("Text") };
             item.Click += async (_, _) => await RunAsync(() => OpenPath(path));
             _recentMenu.Items.Add(item);
@@ -288,7 +290,8 @@ public partial class MainWindow
                     }
                     catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException or FileFormatException) { }
                 if (matching.Count == 1) map[photo.Id] = matching[0] with
-                    { Id = photo.Id, Name = photo.Name, Favorite = photo.Favorite, Repeat = photo.Repeat, Turns = photo.Turns, Embedded = photo.Embedded };
+                    { Id = photo.Id, Name = photo.Name, Favorite = photo.Favorite, Repeat = photo.Repeat, Turns = photo.Turns,
+                        Embedded = photo.Embedded, Development = photo.Development, Cutout = photo.Cutout };
             }
             return map;
         });

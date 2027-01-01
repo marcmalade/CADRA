@@ -1,4 +1,4 @@
-# Dépendances et licences — CADRA 0.3
+# Dépendances et licences — CADRA 0.4
 
 | Composant | Version | Licence et usage |
 | --- | --- | --- |
@@ -8,6 +8,6 @@
 | MetadataExtractor | 2.9.3 | Apache-2.0. Lecture de métadonnées photographiques. [Dépôt officiel](https://github.com/drewnoakes/metadata-extractor-dotnet) |
 | XmpCore | 6.1.10.1 | BSD indiquée par le projet du port .NET. Dépendance transitive de MetadataExtractor. [Dépôt et licence](https://github.com/drewnoakes/xmp-core-dotnet#license) |
 
-Les textes de licence et avis des dépendances accompagnent la publication sous `publish/phase3-win-x64/Licences`. Les codecs et services d’impression sont fournis par Windows. SkiaSharp crée les PDF. WPF et WIC assurent l’encodage des images et l’envoi des pages au pilote.
+Les textes de licence et avis des dépendances accompagnent la publication dans son dossier `Licences`. Les codecs et services d’impression sont fournis par Windows. SkiaSharp crée les PDF. WPF et WIC assurent l’encodage des images et l’envoi des pages au pilote.
 
 Le logo de Seventh Moon Labs est le fichier fourni par l’utilisateur. Le code, les photos, les ressources et les LUTs de LAYR et de la bibliothèque personnelle n’entrent pas dans la distribution CADRA. Les LUTs de `others` portent les droits de leurs fournisseurs. Les copies de travail restent dans le répertoire local partagé.

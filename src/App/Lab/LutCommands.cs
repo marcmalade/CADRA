@@ -284,7 +284,7 @@ public partial class MainWindow
                     combine.IsChecked == true ? LutOrder.AfterCorrection : (LutOrder)order.SelectedIndex)
             }, "LUT · " + chosen.Source.Name));
         }
-        _vm.Change(state);
+        ChangePhotoEdits(state, targets);
         Notice("LUT appliquée · " + chosen.Source.Name);
     }
 

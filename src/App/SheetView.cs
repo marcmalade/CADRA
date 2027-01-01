@@ -11,7 +11,7 @@ using SkiaSharp;
 
 namespace Cadra;
 
-public sealed class SheetView : FrameworkElement
+public sealed partial class SheetView : FrameworkElement
 {
     public Workspace? State { get; set; }
     public ViewOptions View { get; set; } = new();
@@ -21,6 +21,7 @@ public sealed class SheetView : FrameworkElement
     public Action<IReadOnlyDictionary<Guid, Box>>? MoveCells { get; set; }
     public Action<double, double>? MoveCrop { get; set; }
     public Action<Guid?, Guid[]>? DropPhotos { get; set; }
+    internal Action<Guid[], SheetPoint, bool>? DropLayers { get; set; }
     public Action<Guid, Guid>? Exchange { get; set; }
     public Action? EditPlacement { get; set; }
     public Action? ViewChanged { get; set; }
@@ -37,9 +38,10 @@ public sealed class SheetView : FrameworkElement
     private Guid? _swapFrom;
     private Dictionary<Guid, Box>? _startCells;
     private Dictionary<Guid, Box>? _drag;
-    private readonly Dictionary<(string Path, int Size, string Recipe), (SKBitmap? Image, long Used)> _cache = [];
-    private readonly Dictionary<(string Path, int Size, string Recipe), CancellationTokenSource> _pending = [];
-    private readonly HashSet<(string Path, int Size, string Recipe)> _requested = [];
+    private readonly record struct ImageKey(string Path, int Orientation, int Size, string Recipe, PhotoCutout? Cutout);
+    private readonly Dictionary<ImageKey, (SKBitmap? Image, long Used)> _cache = [];
+    private readonly Dictionary<ImageKey, CancellationTokenSource> _pending = [];
+    private readonly HashSet<ImageKey> _requested = [];
     private readonly SemaphoreSlim _decode = new(3);
     private long _clock;
     private long _bytes;
@@ -95,13 +97,9 @@ public sealed class SheetView : FrameworkElement
         canvas.Save();
         canvas.Translate((float)_sheet.X, (float)_sheet.Y);
         canvas.Scale((float)_scale);
-        PageRenderer.Draw(canvas, page, vm.Photos, GetImage, _scale, View, vm.Cells, (cell, photo) => Recipe?.Invoke(page, cell, photo));
-        if (_drag is not null)
-        {
-            using var line = new SKPaint { Style = SKPaintStyle.Stroke, Color = SKColors.DimGray,
-                StrokeWidth = (float)(2 / _scale), IsAntialias = true };
-            foreach (var b in _drag.Values) canvas.DrawRect((float)b.X, (float)b.Y, (float)b.W, (float)b.H, line);
-        }
+        PageRenderer.Draw(canvas, page, vm.Photos, GetImage, _scale, View, vm.Cells,
+            (cell, photo) => Recipe?.Invoke(page, cell, photo), _resizing && _dragBlocked ? null : _drag);
+        if (!View.Clean) DrawCompositionGuides(canvas);
         canvas.Restore();
         if (View.Rulers && !View.Clean) DrawRulers(canvas, page.Paper);
     }
@@ -167,7 +165,7 @@ public sealed class SheetView : FrameworkElement
     private SKBitmap? GetImage(Photo photo, int edge, ResolvedDevelopment? recipe)
     {
         var size = edge <= 224 ? 224 : edge <= 720 ? 720 : 1440;
-        var key = (photo.Path, size, recipe?.Key ?? "");
+        var key = new ImageKey(photo.Path, photo.Orientation, size, recipe?.Key ?? "", photo.Cutout);
         _requested.Add(key);
         if (_cache.TryGetValue(key, out var found))
         {
@@ -180,10 +178,11 @@ public sealed class SheetView : FrameworkElement
             _pending.Add(key, job);
             _ = Decode(key, photo, recipe, job);
         }
-        return _cache.GetValueOrDefault((photo.Path, 224, recipe?.Key ?? "")).Image ?? _cache.GetValueOrDefault((photo.Path, size, "")).Image;
+        return _cache.GetValueOrDefault(key with { Size = 224 }).Image ??
+            (photo.Cutout is null ? _cache.GetValueOrDefault(key with { Recipe = "" }).Image : null);
     }
 
-    private async Task Decode((string Path, int Size, string Recipe) key, Photo photo, ResolvedDevelopment? recipe, CancellationTokenSource job)
+    private async Task Decode(ImageKey key, Photo photo, ResolvedDevelopment? recipe, CancellationTokenSource job)
     {
         var acquired = false;
         var cancellation = job.Token;
@@ -221,11 +220,11 @@ public sealed class SheetView : FrameworkElement
     }
 
     private Point Mm(Point p) => new((p.X - _sheet.X) / _scale, (p.Y - _sheet.Y) / _scale);
-    private Cell? Hit(Point p, bool allowClean = false)
+    private Cell? Hit(Point p, bool allowClean = false, bool frame = false)
     {
         if (State is null || _scale <= 0 || View.MultiPage || View.Clean && !allowClean) return null;
         var q = Mm(p);
-        return Geometry.Cells(State.Page).Reverse().FirstOrDefault(c => c.Bounds.Contains(q.X, q.Y));
+        return HitLayer(new(q.X, q.Y), frame);
     }
 
     protected override void OnMouseDown(MouseButtonEventArgs e)
@@ -233,6 +232,14 @@ public sealed class SheetView : FrameworkElement
         if (State is null) return;
         Focus();
         var point = e.GetPosition(this);
+        if (e.ChangedButton == MouseButton.Right && !View.Clean && !View.MultiPage && !InspectingEdges &&
+            Hit(point) is { } target && !State.Cells.Contains(target.Id))
+        {
+            State.Cells.Clear();
+            State.Cells.UnionWith(Geometry.GroupMembers(State.Page, target));
+            SelectionChanged?.Invoke();
+            return;
+        }
         if (e.ChangedButton == MouseButton.Middle)
         {
             _panning = true;
@@ -243,6 +250,7 @@ public sealed class SheetView : FrameworkElement
             return;
         }
         if (e.ChangedButton != MouseButton.Left) return;
+        _lastSnap = null;
         if (View.MultiPage)
         {
             foreach (var (box, page) in _overview)
@@ -260,22 +268,28 @@ public sealed class SheetView : FrameworkElement
             }
             return;
         }
+        if (InspectingEdges && _scale > 0)
+        {
+            var p = Mm(point);
+            SelectEdge(new(p.X, p.Y));
+            e.Handled = true;
+            return;
+        }
         var hit = Hit(point);
         var multi = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         if (!multi && (hit is null || !State.Cells.Contains(hit.Id))) State.Cells.Clear();
         if (hit is not null)
         {
-            var group = hit.Region.Group;
-            Guid[] ids = group is null ? [hit.Id] : Geometry.Cells(State.Page)
-                .Where(c => c.Region.Group == group).Select(c => c.Id).ToArray();
+            var ids = Geometry.GroupMembers(State.Page, hit);
             if (multi && State.Cells.Contains(hit.Id)) State.Cells.ExceptWith(ids);
             else State.Cells.UnionWith(ids);
         }
         SelectionChanged?.Invoke();
         if (hit is null) return;
         if (e.ClickCount == 2) { EditPlacement?.Invoke(); return; }
-        if (hit.Region.Locked || State.Page.Placements.GetValueOrDefault(hit.Id)?.Locked == true) return;
+        if (!State.Cells.Contains(hit.Id) || hit.Region.Locked || State.Page.Placements.GetValueOrDefault(hit.Id)?.Locked == true) return;
         _start = point;
+        _dragAnchor = hit.Id;
         var mm = Mm(point);
         _resizing = Math.Abs(mm.X - hit.Bounds.Right) * _scale < 11 &&
             Math.Abs(mm.Y - hit.Bounds.Bottom) * _scale < 11;
@@ -288,18 +302,31 @@ public sealed class SheetView : FrameworkElement
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (_start is not { } origin) return;
+        if (_start is not { } origin) { HoverEdge(e.GetPosition(this)); return; }
         var delta = e.GetPosition(this) - origin;
         if (_panning) { Pan = _panStart + delta; InvalidateVisual(); return; }
-        if (delta.Length < 4 || _startCells is null || _cropping || _swapFrom.HasValue) return;
+        if ((delta.Length < 4 && _drag is null) || _startCells is null || _cropping || _swapFrom.HasValue) return;
         double Snap(double n) => View.Snap ? Math.Round(n / View.GridStep) * View.GridStep : n;
-        _drag = _startCells.ToDictionary(pair => pair.Key, pair =>
+        if (!_resizing)
+            _drag = DragLayers(new(delta.X / _scale, delta.Y / _scale), Keyboard.Modifiers.HasFlag(ModifierKeys.Alt));
+        else
         {
-            var b = pair.Value;
-            return _resizing
-                ? b with { W = Math.Max(1, Snap(b.Right + delta.X / _scale) - b.X), H = Math.Max(1, Snap(b.Bottom + delta.Y / _scale) - b.Y) }
-                : b with { X = Snap(b.X + delta.X / _scale), Y = Snap(b.Y + delta.Y / _scale) };
-        });
+            _drag = _startCells.ToDictionary(pair => pair.Key, pair =>
+            {
+                var b = pair.Value;
+                return b with { W = Math.Max(1, Snap(b.Right + delta.X / _scale) - b.X), H = Math.Max(1, Snap(b.Bottom + delta.Y / _scale) - b.Y) };
+            });
+            var page = State!.Page;
+            var limit = page.Paper.Bounds.Inset(Insets.All(-page.Bleed));
+            var layout = Scene();
+            _dragBlocked = layout.Where(c => _drag.ContainsKey(c.Id)).Any(cell =>
+            {
+                var size = cell with { Bounds = _drag[cell.Id] };
+                return !limit.Contains(size.Bounds) || !size.Outer.Contains(size.Inner) ||
+                    size.Style.Border * 2 > Math.Min(size.Outer.W, size.Outer.H) ||
+                    !page.AllowOverlap && layout.Any(c => c.Id != cell.Id && c.Bounds.Overlaps(size.Bounds));
+            });
+        }
         InvalidateVisual();
     }
 
@@ -311,9 +338,20 @@ public sealed class SheetView : FrameworkElement
         var change = _drag;
         var swap = _swapFrom;
         var cropping = _cropping;
+        var resizing = _resizing;
+        var possible = !_dragBlocked;
+        var prior = State?.Page;
+        var guides = (Edge: _contact, X: _axisX, Y: _axisY);
         ClearGesture();
         ReleaseMouseCapture();
-        if (change is not null) MoveCells?.Invoke(change);
+        if (change is not null && possible)
+        {
+            MoveCells?.Invoke(change);
+            if (State is { } vm && !ReferenceEquals(prior, vm.Page) && guides != (null, null, null))
+                _lastSnap = new(vm.Page, guides.Edge, guides.X, guides.Y);
+        }
+        else if (change is not null) CompositionNotice?.Invoke(resizing ? "Les dimensions dépassent le cadre ou la surface disponible."
+            : "Déplacement impossible ici. Activez Superposition pour recouvrir une autre zone.");
         else if (swap is { } from && Hit(here) is { } target && from != target.Id) Exchange?.Invoke(from, target.Id);
         else if (cropping && delta.Length > 4) MoveCrop?.Invoke(delta.X / _scale, delta.Y / _scale);
         InvalidateVisual();
@@ -321,14 +359,25 @@ public sealed class SheetView : FrameworkElement
 
     protected override void OnLostMouseCapture(MouseEventArgs e) { ClearGesture(); InvalidateVisual(); }
 
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        _hover = null;
+        InvalidateVisual();
+    }
+
     private void ClearGesture()
     {
         _start = null;
         _panning = false;
+        _resizing = false;
         _swapFrom = null;
         _startCells = null;
         _drag = null;
         _cropping = false;
+        _dragAnchor = null;
+        _dragBlocked = false;
+        _contact = null;
+        _axisX = _axisY = null;
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
@@ -349,7 +398,15 @@ public sealed class SheetView : FrameworkElement
     protected override void OnDrop(DragEventArgs e)
     {
         if (e.Data.GetData("CADRA.Photos") is not Guid[] ids) return;
-        DropPhotos?.Invoke(Hit(e.GetPosition(this))?.Id, ids);
+        var point = e.GetPosition(this);
+        var target = Hit(point, frame: true);
+        var overlap = e.KeyStates.HasFlag(DragDropKeyStates.ShiftKey);
+        if (State is not null && _scale > 0 && !View.MultiPage && !View.Clean && (overlap || target is null))
+        {
+            var mm = Mm(point);
+            if (State.Page.Paper.Bounds.Contains(mm.X, mm.Y)) DropLayers?.Invoke(ids, new(mm.X, mm.Y), overlap);
+        }
+        else DropPhotos?.Invoke(target?.Id, ids);
         e.Handled = true;
     }
 }

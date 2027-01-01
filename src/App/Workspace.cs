@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.IO;
 using System.Windows.Media.Imaging;
 using Cadra.Core;
@@ -12,12 +13,14 @@ public sealed record Preferences(int AutosaveSeconds = 45, int HistoryDepth = 60
     ViewOptions? View = null, string[]? Recent = null, bool DisplayIcc = false, string? ProofIcc = null,
     string? DefaultPrinter = null, Dictionary<string, PrintCalibration>? Calibrations = null, double ScreenScale = 1,
     string? InitialFolder = null, bool ReopenRecent = false, int RecentLimit = 12,
-    double InterfaceScale = 1, int PrintDpi = 300, Dictionary<string, WorkspacePreset>? Workspaces = null);
+    double InterfaceScale = 1, int PrintDpi = 300, Dictionary<string, WorkspacePreset>? Workspaces = null,
+    EdgeJoinDirection JoinDirection = EdgeJoinDirection.FirstToSecond, bool InspectorPixels = false, bool ContextHelp = false);
 
 public sealed record WorkspacePreset(ViewOptions View, bool Inspector, bool Film, double InspectorWidth, double FilmHeight);
 
 public sealed class Workspace : ObservableObject
 {
+    private ImmutableArray<Photo> _photoSource;
     public History History { get; private set; } = new(Project.New());
     public Project Project => History.Current;
     public Project Saved { get; private set; }
@@ -38,17 +41,17 @@ public sealed class Workspace : ObservableObject
         Redo = new(() => { History.Redo(); Refresh(); }, () => History.CanRedo);
     }
 
-    public void Change(Project project)
+    public void Change(Project project, object? gesture = null)
     {
         ProjectStore.Check(project);
-        History.Change(project);
+        History.Change(project, gesture);
         Refresh();
     }
 
-    public void Update(Page page)
+    public void Update(Page page, object? gesture = null)
     {
         ProjectStore.CheckPage(page);
-        Change(Project with { Pages = Project.Pages.SetItem(Index, page) });
+        Change(Project with { Pages = Project.Pages.SetItem(Index, page) }, gesture);
     }
 
     public void Open(Project project, string? path, int depth, bool recovered = false)
@@ -64,6 +67,7 @@ public sealed class Workspace : ObservableObject
 
     public void SavedAt(Project snapshot, string path, bool portable)
     {
+        History.EndGesture();
         Saved = snapshot;
         Path = path;
         Portable = portable;
@@ -82,7 +86,11 @@ public sealed class Workspace : ObservableObject
     {
         Index = Math.Clamp(Index, 0, Project.Pages.Length - 1);
         Cells.IntersectWith(Geometry.Cells(Page).Select(c => c.Id));
-        Photos = Project.Photos.ToDictionary(p => p.Id);
+        if (_photoSource != Project.Photos)
+        {
+            _photoSource = Project.Photos;
+            Photos = _photoSource.ToDictionary(p => p.Id);
+        }
         Undo.NotifyCanExecuteChanged();
         Redo.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(Project));
@@ -93,6 +101,7 @@ public sealed record PhotoItem(Photo Photo)
 {
     public override string ToString() => Label;
     public string Label => (Photo.Favorite ? "★ " : "") + Photo.Name;
-    public string Detail => $"{Photo.Name}\n{Photo.Width} × {Photo.Height} px" +
+    public string Detail => $"{Photo.Name}\n{Photo.DisplayWidth:0} × {Photo.DisplayHeight:0} px" +
+        (Photo.Cutout is null ? "" : "\nDécoupe préparée") +
         (File.Exists(Photo.Path) ? "" : "\nFichier manquant");
 }

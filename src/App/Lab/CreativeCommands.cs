@@ -13,9 +13,9 @@ public partial class MainWindow
 {
     private static readonly (CreativeEffect Effect, string Label)[] CreativeChoices =
     [
-        (CreativeEffect.None, "Aucun"), (CreativeEffect.Negative, "Négatif / Inverser"), (CreativeEffect.Duotone, "Deux tons"),
-        (CreativeEffect.Tritone, "Trois tons"), (CreativeEffect.FourTone, "Quatre tons"), (CreativeEffect.Gradient, "Dégradé avec opacité"),
-        (CreativeEffect.Posterize, "Postérisation"), (CreativeEffect.Halftone, "Trame d’impression"), (CreativeEffect.Pearl, "Nacre"),
+        (CreativeEffect.None, "Aucun"), (CreativeEffect.Negative, "Négatif / Inverser"), (CreativeEffect.Gradient, "Dégradé avec opacité"),
+        (CreativeEffect.Duotone, "Deux tons"), (CreativeEffect.Posterize, "Postérisation"), (CreativeEffect.Halftone, "Trame d’impression"),
+        (CreativeEffect.Tritone, "Trois tons"), (CreativeEffect.FourTone, "Quatre tons"), (CreativeEffect.Pearl, "Nacre"),
         (CreativeEffect.Iridescent, "Irisé"), (CreativeEffect.Diamond, "Diamant holographique"), (CreativeEffect.Sparkles, "Paillettes et éclats"),
         (CreativeEffect.Prism, "Prisme chromatique")
     ];
@@ -48,27 +48,54 @@ public partial class MainWindow
         var mid = form.Field("Tons moyens", $"#{prior.Mid:X8}");
         var light = form.Field("Tons clairs / Fin du dégradé", $"#{prior.Light:X8}");
         var highlight = form.Field("Quatrième ton", $"#{prior.Highlight:X8}");
-        form.Text("Couleurs au format #RRGGBB ou #AARRGGBB. AA règle l’opacité des extrémités du dégradé.");
+        var paletteHelp = new TextBlock { Text = "Couleurs #RRGGBB ou #AARRGGBB. AA règle l’opacité du dégradé.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8) };
+        form.Add(paletteHelp);
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
         form.Add(error);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
         timer.Tick += (_, _) => { timer.Stop(); UpdatePreview(); };
-        options.SelectionChanged += (_, _) => Queue();
+        options.SelectionChanged += (_, _) => { RefreshFields(); Queue(); };
         foreach (var field in new[] { amount.Box, hue.Box, scale.Box, angle.Box, dark, mid, light, highlight })
             field.TextChanged += (_, _) => Queue();
+        RefreshFields();
         UpdatePreview();
         var confirmed = form.Show();
         timer.Stop();
         if (!confirmed) return;
         var next = Read();
-        SetDevelopment(_ => next, "Effet créatif · " + CreativeChoices[options.SelectedIndex].Label);
+        SetDevelopment(_ => next, "Effet créatif · " + CreativeChoices[Math.Max(0, options.SelectedIndex)].Label);
+
+        void RefreshFields()
+        {
+            var effect = CreativeChoices[Math.Max(0, options.SelectedIndex)].Effect;
+            var palette = effect is CreativeEffect.Gradient or CreativeEffect.Duotone or CreativeEffect.Tritone or CreativeEffect.FourTone or CreativeEffect.Halftone;
+            var spatial = effect is CreativeEffect.Gradient or CreativeEffect.Halftone or CreativeEffect.Pearl or CreativeEffect.Iridescent or
+                CreativeEffect.Diamond or CreativeEffect.Sparkles or CreativeEffect.Prism;
+            Show(amount.Box, effect != CreativeEffect.None);
+            Show(scale.Box, spatial || effect == CreativeEffect.Posterize);
+            Show(angle.Box, spatial);
+            Show(dark, palette);
+            Show(mid, effect is CreativeEffect.Tritone or CreativeEffect.FourTone);
+            Show(light, palette || effect == CreativeEffect.Sparkles);
+            Show(highlight, effect == CreativeEffect.FourTone);
+            paletteHelp.Visibility = palette || effect == CreativeEffect.Sparkles ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        static void Show(Control field, bool visible)
+        {
+            if (field.Parent is UIElement row) row.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        static bool Visible(Control field) => field.Parent is not UIElement { Visibility: Visibility.Collapsed };
 
         DevelopSettings Read()
         {
             var effect = CreativeChoices[Math.Max(0, options.SelectedIndex)].Effect;
-            var look = new CreativeLook(effect, amount.Value(0, 100) / 100,
-                ArtColor(dark.Text), ArtColor(mid.Text), ArtColor(light.Text), ArtColor(highlight.Text),
-                scale.Value(.2, 5), angle.Value(-180, 180));
+            var look = new CreativeLook(effect, Visible(amount.Box) ? amount.Value(0, 100) / 100 : prior.Amount,
+                Visible(dark) ? ArtColor(dark.Text) : prior.Dark, Visible(mid) ? ArtColor(mid.Text) : prior.Mid,
+                Visible(light) ? ArtColor(light.Text) : prior.Light, Visible(highlight) ? ArtColor(highlight.Text) : prior.Highlight,
+                Visible(scale.Box) ? scale.Value(.2, 5) : prior.Scale, Visible(angle.Box) ? angle.Value(-180, 180) : prior.Angle);
             return settings.Set(Parameter.Hue, hue.Value(-180, 180)) with { Creative = look, Bypass = false };
         }
         void Queue() { timer.Stop(); timer.Start(); }
@@ -92,21 +119,37 @@ public partial class MainWindow
     {
         var target = EnsureTarget();
         if (!TryAnchor(out var photo, out var page, out var cell)) return;
+        var copyLocked = target.Scope == DevelopScope.Occurrence && page is not null && cell is not null && Locked(page, cell);
+        if (copyLocked)
+        {
+            target = new(DevelopScope.Source, photo.Id);
+            page = null;
+            cell = null;
+        }
         var settings = Settings(target);
         var recipe = Development.Resolve(_vm.Project, photo, page, cell);
-        var source = await Work("Préparation de l’atelier…", () =>
+        var angle = target.Scope == DevelopScope.Occurrence && page is not null && cell is not null &&
+            page.Placements.GetValueOrDefault(cell.Id) is { } placement
+            ? PageRenderer.FitPhoto(photo, placement, cell.Inner, recipe).Angle : 90d * photo.Turns;
+        using var source = await Work("Préparation de l’atelier…", () =>
         {
             var linear = LinearCodec.Decode(photo, 960);
-            using var bitmap = LinearCodec.Encode(DevelopEngine.Apply(linear, recipe));
-            return Imaging.Wpf(bitmap);
+            return LinearCodec.Encode(DevelopEngine.Apply(linear, recipe));
         });
-        using var form = new Form(this, "Atelier de dessin", 880, "Appliquer le dessin");
+        using var form = new Form(this, "Atelier de dessin", 880, copyLocked ? "Ajouter le dessin à la bibliothèque" : "Appliquer le dessin");
+        if (copyLocked) form.Text("Ce placement est verrouillé. Le dessin sera appliqué à une nouvelle version de la photo source, en fin de bibliothèque.");
+        var cutout = photo.Cutout;
+        if (cutout?.Tiles is { Length: > 0 })
+        {
+            cutout = null;
+            form.Text("Pour une mosaïque, dessinez sur l’image source. Les traits suivront les tuiles qui reprennent ces parties de l’image.");
+        }
         var tools = new[] { "Sélection rectangulaire", "Pinceau / marqueur", "Aérosol", "Tampon de forme", "Gomme", "Remplissage", "Dégradé", "Texte", "Tampon de clonage" };
         var tool = form.Choice("Outil", tools, tools[1]);
         var tips = new[] { "Rond", "Carré", "Feutre biseauté", "Crayon", "Brosse sèche", "Pastel", "Étoile", "Diamant", "Cœur", "Feuille" };
         var tip = form.Choice("Forme", tips, tips[0]);
         var initial = settings.Artwork ?? recipe.Artwork;
-        using var canvas = new ArtworkSurface(source, initial, photo.Turns) { Height = 360, Focusable = true,
+        using var canvas = new ArtworkSurface(source, initial, angle, cutout) { Height = 360, Focusable = true,
             Cursor = Cursors.Cross, Margin = new Thickness(0, 7, 0, 5) };
         System.Windows.Automation.AutomationProperties.SetName(canvas, "Surface de dessin sur la photo");
         var controls = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
@@ -115,6 +158,8 @@ public partial class MainWindow
         AddButton("Désélectionner", canvas.ClearSelection);
         AddButton("Effacer le dessin", canvas.Clear);
         form.Add(controls);
+        var info = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 18, Margin = new Thickness(0, 4, 0, 0) };
+        form.Add(info);
         form.Add(canvas);
         var size = form.Number("Taille (% du petit côté)", 4);
         var opacity = form.Number("Opacité (%)", 85);
@@ -133,21 +178,21 @@ public partial class MainWindow
         var palette = form.Choice("Nuancier", palettes.Keys, "Vives");
         var swatches = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
         form.Add(swatches);
-        var info = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
-        form.Add(info);
         canvas.Error = ex => info.Text = ex.Message;
-        tool.SelectionChanged += (_, _) => info.Text = tool.SelectedIndex == 8
-            ? "Alt+clic fixe la source du clonage. Tracez ensuite sur la zone à retoucher." : "";
+        tool.SelectionChanged += (_, _) => RefreshToolFields();
         palette.SelectionChanged += (_, _) => ShowSwatches();
         ShowSwatches();
+        RefreshToolFields();
         canvas.Tool = () =>
         {
             info.Text = "";
             if (tool.SelectedIndex <= 0) return null;
             var kind = (ArtTool)(tool.SelectedIndex - 1);
             if (kind == ArtTool.Text && string.IsNullOrWhiteSpace(text.Text)) throw new FormatException("Saisissez le texte à placer.");
-            return new ArtMark(kind, (BrushTip)Math.Max(0, tip.SelectedIndex), ArtColor(color.Text), ArtColor(end.Text),
-                size.Value(.1, 40) / 100, opacity.Value(0, 100) / 100, [],
+            return new ArtMark(kind, (BrushTip)Math.Max(0, tip.SelectedIndex),
+                kind is ArtTool.Eraser or ArtTool.Clone ? 0xFF000000 : ArtColor(color.Text),
+                kind == ArtTool.Gradient ? ArtColor(end.Text) : 0,
+                kind is ArtTool.Fill or ArtTool.Gradient ? .04 : size.Value(.1, 40) / 100, opacity.Value(0, 100) / 100, [],
                 Text: kind == ArtTool.Text ? text.Text : null, Seed: Random.Shared.Next());
         };
         canvas.PreviewKeyDown += (_, e) =>
@@ -159,7 +204,19 @@ public partial class MainWindow
             e.Handled = true;
         };
         if (!form.Show() || canvas.Marks == initial) return;
-        SetDevelopment(s => s with { Artwork = canvas.Marks, Bypass = false }, "Atelier · dessin");
+        if (copyLocked)
+        {
+            var before = _vm.Project;
+            var state = CurrentState(target).Change(settings with { Artwork = canvas.Marks, Bypass = false }, "Atelier · dessin");
+            var copy = PhotoVersions.AppendEdit(before, Development.Set(before, target, state), photo.Id, out var version);
+            if (version is null) return;
+            ProjectStore.Check(copy);
+            SelectNewLibraryEntries([version.Id]);
+            _vm.Change(copy);
+            await Act("photos");
+            Notice("Dessin ajouté à la bibliothèque · " + version.Name);
+        }
+        else SetDevelopment(s => s with { Artwork = canvas.Marks, Bypass = false }, "Atelier · dessin");
 
         void AddButton(string label, Action action)
         {
@@ -181,6 +238,30 @@ public partial class MainWindow
                 button.Click += (_, _) => color.Text = sample;
                 swatches.Children.Add(button);
             }
+        }
+        void RefreshToolFields()
+        {
+            var active = tool.SelectedIndex > 0;
+            var kind = (ArtTool)(tool.SelectedIndex - 1);
+            var colors = active && kind is not (ArtTool.Eraser or ArtTool.Clone);
+            ShowRow(tip, kind is ArtTool.Brush or ArtTool.Stamp);
+            ShowRow(color, colors);
+            ShowRow(palette, colors);
+            ShowRow(size.Box, active && kind is not (ArtTool.Fill or ArtTool.Gradient));
+            ShowRow(opacity.Box, active);
+            ShowRow(end, kind == ArtTool.Gradient);
+            ShowRow(text, kind == ArtTool.Text);
+            swatches.Visibility = colors ? Visibility.Visible : Visibility.Collapsed;
+            info.Text = kind switch
+            {
+                ArtTool.Clone => "Alt+clic fixe la source du clonage. Tracez ensuite sur la zone à retoucher.",
+                ArtTool.Text => "Saisissez le texte sous la photo, puis cliquez pour le placer.",
+                _ => ""
+            };
+        }
+        static void ShowRow(Control field, bool visible)
+        {
+            if (field.Parent is UIElement row) row.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 

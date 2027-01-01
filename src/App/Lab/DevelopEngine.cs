@@ -1,5 +1,6 @@
 using System.Numerics;
 using Cadra.Core;
+using Cadra.Preparation;
 using SkiaSharp;
 using P = Cadra.Core.Parameter;
 
@@ -9,9 +10,20 @@ public static partial class DevelopEngine
 {
     public static SKBitmap Render(Photo photo, int edge, ResolvedDevelopment? recipe = null, CancellationToken cancel = default)
     {
-        var image = LinearCodec.Decode(photo, edge, cancel);
         recipe ??= Development.Identity;
-        return Encode(Apply(image, recipe, cancel), recipe, cancel);
+        var (width, height) = PhotoDimensions(photo.Width, photo.Height, recipe);
+        var fraction = Math.Max(width * (photo.Cutout?.Crop.W ?? 1), height * (photo.Cutout?.Crop.H ?? 1)) /
+            Math.Max(photo.CutoutWidth, photo.CutoutHeight);
+        var image = LinearCodec.Decode(photo, CutoutRenderer.DecodeEdge(photo, edge, fraction), cancel);
+        return EncodePhoto(Apply(image, recipe, cancel), recipe, photo.Cutout, cancel);
+    }
+
+    public static SKBitmap EncodePhoto(LinearImage image, ResolvedDevelopment recipe, PhotoCutout? cutout, CancellationToken cancel = default)
+    {
+        var bitmap = Encode(image, recipe, cancel);
+        if (cutout is null) return bitmap;
+        using (bitmap)
+            return CutoutRenderer.Apply(bitmap, cutout);
     }
 
     public static SKBitmap Encode(LinearImage image, ResolvedDevelopment recipe, CancellationToken cancel = default)

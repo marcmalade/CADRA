@@ -134,9 +134,10 @@ public static class Imaging
         return source;
     }
 
-    public static BitmapSource Thumbnail(Photo photo)
+    public static BitmapSource Thumbnail(Photo photo, ResolvedDevelopment? recipe = null)
     {
-        using var bitmap = Load(photo, 160);
+        using var bitmap = photo.Cutout is not null || recipe is { Neutral: false }
+            ? Lab.DevelopEngine.Render(photo, 180, recipe) : Load(photo, 160);
         if (photo.Turns == 0) return Wpf(bitmap);
         var result = new TransformedBitmap(Wpf(bitmap), new RotateTransform(photo.Turns * 90));
         result.Freeze();

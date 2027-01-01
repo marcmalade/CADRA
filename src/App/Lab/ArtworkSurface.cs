@@ -5,11 +5,12 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Cadra.Core;
+using Cadra.Preparation;
 using SkiaSharp;
 
 namespace Cadra.Lab;
 
-internal sealed class ArtworkSurface(BitmapSource image, ImmutableArray<ArtMark> marks, int turns) : FrameworkElement, IDisposable
+internal sealed class ArtworkSurface(SKBitmap image, ImmutableArray<ArtMark> marks, double angle, PhotoCutout? cutout) : FrameworkElement, IDisposable
 {
     public ImmutableArray<ArtMark> Marks { get; private set; } = marks;
     public Func<ArtMark?>? Tool { get; set; }
@@ -21,32 +22,33 @@ internal sealed class ArtworkSurface(BitmapSource image, ImmutableArray<ArtMark>
     private ArtPoint? _selectionStart, _selectionEnd;
     private ArtPoint? _cloneSample;
     private bool _selecting;
-    private BitmapSource? _overlay;
-    private SKImage? _cloneSource;
+    private BitmapSource? _preview;
+    private readonly SKImage _source = SKImage.FromBitmap(image);
+    private readonly Box _crop = cutout?.Crop ?? PhotoCutout.Unit;
+    private readonly SKPath? _mask = cutout is { Masks.IsEmpty: false } ? CutoutRenderer.Combine(cutout.Masks, PhotoCutout.Unit) : null;
     private bool _invalid = true;
-    private bool Sideways => turns % 2 != 0;
     private Rect ImageRect
     {
         get
         {
-            var ratio = Sideways ? image.PixelHeight / (double)image.PixelWidth : image.PixelWidth / (double)image.PixelHeight;
-            var width = Math.Min(Math.Max(1, ActualWidth), Math.Max(1, ActualHeight) * ratio);
-            var height = width / ratio;
+            var (sin, cos) = Math.SinCos(angle * Math.PI / 180);
+            var w = image.Width * _crop.W;
+            var h = image.Height * _crop.H;
+            var scale = Math.Min(Math.Max(1, ActualWidth) / (Math.Abs(cos) * w + Math.Abs(sin) * h),
+                Math.Max(1, ActualHeight) / (Math.Abs(sin) * w + Math.Abs(cos) * h));
+            var width = w * scale;
+            var height = h * scale;
             return new((ActualWidth - width) / 2, (ActualHeight - height) / 2, width, height);
         }
     }
-    private Rect PhotoRect
-    {
-        get
-        {
-            var r = ImageRect;
-            return Sideways ? new(r.X + (r.Width - r.Height) / 2, r.Y + (r.Height - r.Width) / 2, r.Height, r.Width) : r;
-        }
-    }
-    private RotateTransform Rotation(Rect r, bool inverse = false) => new(turns * (inverse ? -90 : 90),
+    private RotateTransform Rotation(Rect r, bool inverse = false) => new(inverse ? -angle : angle,
         r.X + r.Width / 2, r.Y + r.Height / 2);
 
-    public void Dispose() => _cloneSource?.Dispose();
+    public void Dispose()
+    {
+        _mask?.Dispose();
+        _source.Dispose();
+    }
 
     public void Undo() => Step(_undo, _redo);
     public void Redo() => Step(_redo, _undo);
@@ -78,34 +80,35 @@ internal sealed class ArtworkSurface(BitmapSource image, ImmutableArray<ArtMark>
 
     protected override void OnRender(DrawingContext dc)
     {
-        var rect = PhotoRect;
+        var rect = ImageRect;
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
         dc.PushTransform(Rotation(rect));
-        dc.DrawImage(image, rect);
         if (_invalid)
         {
-            using var bitmap = new SKBitmap(image.PixelWidth, image.PixelHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using var bitmap = new SKBitmap(image.Width, image.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
             using (var canvas = new SKCanvas(bitmap))
             {
                 canvas.Clear(SKColors.Transparent);
+                canvas.DrawImage(_source, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
                 var all = _tool is { } tool && _points.Count > 0 ? Marks.Add(tool with { Points = [.. _points] }) : Marks;
-                var source = all.Any(m => m.Tool == ArtTool.Clone) ? CloneSource() : null;
-                CreativeInk.Draw(canvas, bitmap.Width, bitmap.Height, all, source);
+                CreativeInk.Draw(canvas, bitmap.Width, bitmap.Height, all, _source);
             }
-            _overlay = Imaging.Wpf(bitmap);
+            using var crop = cutout is null ? null : CutoutRenderer.Apply(bitmap, cutout);
+            _preview = Imaging.Wpf(crop ?? bitmap);
             _invalid = false;
         }
-        dc.DrawImage(_overlay, rect);
+        dc.DrawImage(_preview, rect);
         if (_cloneSample is { } sample && _tool?.Tool == ArtTool.Clone)
         {
-            var point = new Point(rect.X + sample.X * rect.Width, rect.Y + sample.Y * rect.Height);
+            var point = new Point(rect.X + (sample.X - _crop.X) / _crop.W * rect.Width,
+                rect.Y + (sample.Y - _crop.Y) / _crop.H * rect.Height);
             dc.DrawEllipse(null, new Pen(Brushes.White, 1.4), point, 6, 6);
         }
         var selection = _selectionStart is { } a && _selectionEnd is { } b ? SelectionBox(a, b) : Selection;
         if (selection is { Valid: true } clip)
         {
-            var border = new Rect(rect.X + clip.X * rect.Width, rect.Y + clip.Y * rect.Height,
-                clip.W * rect.Width, clip.H * rect.Height);
+            var position = clip.RelativeTo(_crop).In(new Box(rect.X, rect.Y, rect.Width, rect.Height));
+            var border = new Rect(position.X, position.Y, position.W, position.H);
             dc.DrawRectangle(null, new Pen(Brushes.Black, 2), border);
             dc.DrawRectangle(null, new Pen(Brushes.White, 1) { DashStyle = DashStyles.Dash }, border);
         }
@@ -114,13 +117,19 @@ internal sealed class ArtworkSurface(BitmapSource image, ImmutableArray<ArtMark>
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        var position = e.GetPosition(this);
-        if (!ImageRect.Contains(position)) return;
+        var rect = ImageRect;
+        var position = Rotation(rect, inverse: true).Transform(e.GetPosition(this));
+        if (!rect.Contains(position)) return;
+        if (_mask is not null && !_mask.Contains((float)((position.X - rect.X) / rect.Width), (float)((position.Y - rect.Y) / rect.Height)))
+        {
+            Error?.Invoke(new InvalidOperationException("Commencez le trait dans la partie visible de la découpe."));
+            return;
+        }
         try
         {
             Focus();
             _tool = Tool?.Invoke();
-            var p = Normalized(position);
+            var p = Normalized(e.GetPosition(this));
             _points.Clear();
             if (_tool is { Tool: ArtTool.Clone })
             {
@@ -211,18 +220,10 @@ internal sealed class ArtworkSurface(BitmapSource image, ImmutableArray<ArtMark>
 
     private ArtPoint Normalized(Point p)
     {
-        var r = PhotoRect;
+        var r = ImageRect;
         p = Rotation(r, inverse: true).Transform(p);
-        return new(Math.Clamp((p.X - r.X) / r.Width, 0, 1), Math.Clamp((p.Y - r.Y) / r.Height, 0, 1));
-    }
-
-    private SKImage CloneSource()
-    {
-        if (_cloneSource is not null) return _cloneSource;
-        using var bitmap = new SKBitmap(image.PixelWidth, image.PixelHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
-        image.CopyPixels(Int32Rect.Empty, bitmap.GetPixels(), checked(bitmap.RowBytes * bitmap.Height), bitmap.RowBytes);
-        bitmap.NotifyPixelsChanged();
-        return _cloneSource = SKImage.FromBitmap(bitmap);
+        return new(_crop.X + Math.Clamp((p.X - r.X) / r.Width, 0, 1) * _crop.W,
+            _crop.Y + Math.Clamp((p.Y - r.Y) / r.Height, 0, 1) * _crop.H);
     }
 
     private static Box? SelectionBox(ArtPoint a, ArtPoint b)

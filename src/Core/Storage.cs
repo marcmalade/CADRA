@@ -12,7 +12,7 @@ public sealed record Asset(string Entry, string Hash, long Length);
 
 public sealed class ProjectStore(string cache)
 {
-    private const int Version = 3;
+    private const int Version = 5;
     private const long MaxLut = 128L * 1024 * 1024;
     private const long MaxJson = 64 * 1024 * 1024;
     private const long MaxAsset = 1L * 1024 * 1024 * 1024;
@@ -210,12 +210,15 @@ public sealed class ProjectStore(string cache)
             throw new InvalidDataException("Le projet dépasse les limites documentaires.");
         var ids = new HashSet<Guid>();
         foreach (var photo in p.Photos)
+        {
             if (!ids.Add(photo.Id) || photo.Id == Guid.Empty || string.IsNullOrWhiteSpace(photo.Path) ||
                 photo.Width <= 0 || photo.Height <= 0 || photo.Repeat is < 1 or > 999 ||
                 photo.Orientation is < 1 or > 8 || photo.Turns is < 0 or > 3 ||
                 !double.IsFinite(photo.DpiX) || !double.IsFinite(photo.DpiY) || photo.DpiX < 0 || photo.DpiY < 0 ||
                 string.IsNullOrWhiteSpace(photo.Name))
                 throw new InvalidDataException("Métadonnées photo invalides.");
+            photo.Cutout?.Check();
+        }
         foreach (var page in p.Pages) CheckPage(page, ids);
         if ((p.Luts?.Count ?? 0) > 256 || (p.GroupDevelopment?.Count ?? 0) > 10000)
             throw new InvalidDataException("Le projet contient trop de ressources de développement.");
@@ -256,7 +259,8 @@ public sealed class ProjectStore(string cache)
             if (!seen.Contains(id) || item.PhotoId is { } pid && ids is not null && !ids.Contains(pid) ||
                 !double.IsFinite(item.Zoom) || item.Zoom is < .05 or > 100 ||
                 item.Crop is { } crop && (!new Box(0, 0, 1, 1).Contains(crop) || crop.W < .01 || crop.H < .01) ||
-                new[] { item.OffsetX, item.OffsetY, item.Degrees }.Any(x => !double.IsFinite(x) || Math.Abs(x) > 3600))
+                new[] { item.OffsetX, item.OffsetY, item.Degrees }.Any(x => !double.IsFinite(x) || Math.Abs(x) > 3600) ||
+                item.Layer is { Valid: false } || item.Stack is < -1000000 or > 1000000)
                 throw new InvalidDataException("Placement invalide.");
     }
 

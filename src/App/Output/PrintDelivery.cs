@@ -35,13 +35,14 @@ public partial class MainWindow
         var snapshot = _vm.Project;
         var pages = PageExport.Range(settings.Pages, snapshot.Pages.Length);
         var calibration = CalibrationFor(settings);
-        var plans = pages.Select(i => PrintPlan.Create(snapshot, snapshot.Pages[i], settings.Media, settings.Size, settings.Center,
-            calibration, settings.Dpi, settings.Marks)).ToArray();
+        var plans = pages.Select(i => settings.Plan(snapshot, snapshot.Pages[i], calibration)).ToArray();
         if (plans.Any(p => p.Missing != 0)) throw new InvalidOperationException("Relocalisez les photos manquantes avant d’imprimer.");
         var cropped = pages.Zip(plans).Where(pair => pair.Second.Crops).Select(pair => pair.First + 1).ToArray();
         var message = $"Envoyer {plans.Length} page(s), {ticket.CopyCount ?? 1} copie(s) à {name} ?\n" +
             $"{settings.Media.Paper.Width:0.##} × {settings.Media.Paper.Height:0.##} mm · " +
             $"{settings.Dpi} DPI de rendu · échelle {plans.Min(p => p.Scale):P1} à {plans.Max(p => p.Scale):P1}";
+        var rotated = plans.Count(p => p.Rotated);
+        if (rotated != 0) message += $"\n{rotated} page(s) paysage pivotée(s) à 90° sur papier portrait.";
         if (!settings.Media.DriverMeasured) message += "\nLe pilote n’a pas confirmé les marges de référence.";
         if (cropped.Length != 0) message += "\nRognage sur les pages " + string.Join(", ", cropped) + ".";
         var low = plans.Sum(p => p.LowResolution);

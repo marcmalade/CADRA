@@ -53,6 +53,76 @@ internal static partial class Program
             Assert(preview.GetPixel(preview.Width / 3, preview.Height / 3) == sent.GetPixel(sent.Width / 3, sent.Height / 3));
         });
 
+        Test("Impression · page paysage pivotée en A4 portrait, échelle et repérage de l’aperçu", () =>
+        {
+            var a4 = Paper.Presets[1];
+            var landscape = a4 with { Width = a4.Height, Height = a4.Width };
+            var sheet = Page.Create(Template.Blank) with { Paper = landscape, Margins = Insets.All(0), Cuts = Cuts.Corners };
+            var redBox = new Box(26, 23, 53, 33);
+            var blueBox = new Box(225, 128, 47, 40);
+            sheet = AddLayer(sheet, Region.Leaf(new(Background: "#D11826")), redBox, new());
+            sheet = AddLayer(sheet, Region.Leaf(new(Background: "#1B47CB")), blueBox, new());
+            sheet = AddLayer(sheet, Region.Leaf(), new(110, 40, 80, 95), new(photos[0].Id, FitMode.Fit));
+            var document = project with { Pages = [sheet] };
+            var media = new PrintMedia(a4, new Insets(4, 9, 13, 5), true);
+            var straight = PrintPlan.Create(document, sheet, media, PrintSize.Exact, false, null, 100, true);
+            var turned = PrintPlan.Create(document, sheet, media, PrintSize.Exact, false, null, 100, true, rotateLandscape: true);
+            Assert(straight.Crops && turned.Rotated && !turned.Crops && turned.Scale == 1 && turned.Page == sheet);
+            Assert(turned.Map(redBox) == new Box(154, 26, 33, 53));
+            Assert(turned.Map(blueBox) == new Box(42, 225, 40, 47));
+            var fitted = PrintPlan.Create(document, sheet, media, PrintSize.Fit, true, new(.2, -.4, 1.01, .99), 100, true,
+                rotateLandscape: true);
+            var mapped = fitted.Map(redBox);
+            var point = fitted.PaperToPage(mapped.CenterX, mapped.CenterY);
+            Near(point.X, redBox.CenterX);
+            Near(point.Y, redBox.CenterY);
+            Near(fitted.Map(sheet.Paper.Bounds).CenterX, media.Printable.CenterX + .2);
+            Near(fitted.Map(sheet.Paper.Bounds).CenterY, media.Printable.CenterY - .4);
+            Assert(!PrintPlan.Create(document, sheet with { Paper = a4 }, media, PrintSize.Exact, false, null,
+                100, false, rotateLandscape: true).Rotated);
+
+            using var preview = turned.Render(document, 127, true, false);
+            using var outputRaster = turned.Render(document, 127, false, false);
+            Assert(outputRaster.Width == 1050 && outputRaster.Height == 1485);
+            foreach (var (box, color) in new[] { (redBox, SKColor.Parse("#D11826")), (blueBox, SKColor.Parse("#1B47CB")) })
+            {
+                var pixel = turned.Map(box);
+                var x = (int)(pixel.CenterX * 5);
+                var y = (int)(pixel.CenterY * 5);
+                Assert(outputRaster.GetPixel(x, y) == color && preview.GetPixel(x, y) == color);
+            }
+            store.Save(document, Path.Combine(output, "CADRA-paysage-imprime-en-portrait.cadra"), true);
+            using var encoded = outputRaster.Encode(SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(Path.Combine(output, "Sortie-papier-portrait.png"), encoded.ToArray());
+        });
+
+        Test("Impression · la sélection suit le calque visible, sa rotation et son opacité", () =>
+        {
+            var a4 = Paper.Presets[1];
+            var landscape = a4 with { Width = a4.Height, Height = a4.Width };
+            var sheet = Page.Create(Template.Blank) with
+                { Paper = landscape, Margins = Insets.All(0), Cuts = Cuts.None, AllowOverlap = true };
+            var top = Region.Leaf();
+            var lower = Region.Leaf();
+            sheet = AddLayer(sheet, top, new(52, 34, 20, 50),
+                new(photos[0].Id, Layer: new(Rotation: 90), Stack: 10));
+            sheet = AddLayer(sheet, lower, new(25, 30, 75, 58), new(photos[1].Id, Stack: 1));
+            var media = new PrintMedia(a4, new Insets(3, 5, 6, 8), true);
+            Guid? Hit(Page version, double pageX, double pageY)
+            {
+                var document = project with { Pages = [version] };
+                var plan = PrintPlan.Create(document, version, media, PrintSize.Fit, true, null, 100, true, rotateLandscape: true);
+                var mapped = plan.Map(new(pageX, pageY, 0, 0));
+                return plan.PhotoAt(document, mapped.X, mapped.Y)?.Id;
+            }
+            Assert(Hit(sheet, 62, 59) == top.Id); // Layer stack, not template insertion order.
+            Assert(Hit(sheet, 83, 59) == top.Id); // Visible photo extends past its unrotated box.
+            Assert(Hit(sheet, 62, 39) == lower.Id);
+            var hidden = sheet with { Placements = sheet.Placements.SetItem(top.Id,
+                sheet.Placements[top.Id] with { Layer = new(Rotation: 90, Opacity: 0) }) };
+            Assert(Hit(hidden, 62, 59) == lower.Id);
+        });
+
         Test("Phase 3 · six instantanés développés, export PDF A4 et projet portable", () =>
         {
             var layout = Grid.Build(page, new(GridMode.AutoGrid, 3, 2, 6, 0, 0, 0, Distribution.Center),

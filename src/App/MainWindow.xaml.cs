@@ -21,7 +21,7 @@ public partial class MainWindow : Window
     private readonly ProjectStore _store;
     private readonly DispatcherTimer _timer = new();
     private readonly SemaphoreSlim _thumbnailJobs = new(4);
-    private readonly Dictionary<(string, int, int), BitmapSource?> _thumbnails = [];
+    private readonly Dictionary<(string Path, int Orientation, int Turns, PhotoCutout? Cutout, string Recipe), BitmapSource?> _thumbnails = [];
     private ImmutableArray<Photo> _displayed;
     private readonly HashSet<Guid> _selected = [];
     private Preferences _prefs = new();
@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private string _panel = "Page";
     private Point _dragStart;
     private MenuItem _recentMenu = null!;
+    private readonly List<MenuItem> _groupCommands = [];
     private Project? _checkpoint;
     private Placement? _placementClipboard;
     private Frame? _frameClipboard;
@@ -61,6 +62,9 @@ public partial class MainWindow : Window
         Sheet.MoveCells = bounds => Safely(() => _vm.Update(Geometry.SetBounds(_vm.Page, bounds)));
         Sheet.MoveCrop = (x, y) => Safely(() => EditPlacements(p => p with { OffsetX = p.OffsetX + x, OffsetY = p.OffsetY + y }));
         Sheet.DropPhotos = (id, ids) => Safely(() => Put(id, ids));
+        Sheet.DropLayers = (ids, point, overlap) => Safely(() => AddPhotoLayers(ids, point, overlap));
+        Sheet.CompositionNotice = Notice;
+        Sheet.EdgeSelectionChanged = () => { _panel = "Zone"; RefreshInspector(); };
         Sheet.Exchange = (a, b) => Safely(() => Swap(a, b));
         Sheet.EditPlacement = () => Safely(() => OpenDevelopment(true));
         Sheet.Recipe = ResolveCell;
@@ -70,14 +74,19 @@ public partial class MainWindow : Window
         InitLab();
         BuildMenus();
         BuildShortcuts();
+        PreviewMouseDown += (_, _) => { if (_zoneInspector?.IsMouseOver == false) FlushZoneEdits(); };
         SortChoice.ItemsSource = new[] { "Ordre du projet", "Nom", "Date de prise", "Dimensions", "Non placées" };
+        PhotoTypeChoice.ItemsSource = new[] { "Toutes", "Originaux", "Découpes" };
+        PhotoTypeChoice.SelectedIndex = 0;
         SortChoice.SelectedIndex = 0;
         try { if (File.Exists(SettingsPath)) _prefs = ProjectStore.ReadJson<Preferences>(SettingsPath); }
         catch (Exception e) { Notice("Préférences illisibles · " + e.Message); }
         ApplyInterfaceScale();
+        InitHelp();
         InspectorColumn.Width = new(Math.Clamp(_prefs.InspectorWidth, 210, 430));
         FilmRow.Height = new(Math.Clamp(_prefs.FilmHeight, 70, 260));
         Sheet.View = _prefs.View is { GridStep: > 0 } view ? view : new();
+        Sheet.ReverseJoin = _prefs.JoinDirection == EdgeJoinDirection.SecondToFirst;
         SetInspector(_prefs.Inspector);
         SetFilm(_prefs.Film);
         _vm.History.Limit = Math.Clamp(_prefs.HistoryDepth, 1, 500);
@@ -105,16 +114,18 @@ public partial class MainWindow : Window
                 else await RunAsync(() => Import(Expand(paths)));
             }
         };
-        Sheet.ContextMenu = MenuOf(("Placement…", "placement"), ("Cadre et masque…", "frame"), ("Subdiviser…", "split"),
-            ("Fusionner", "merge"), ("Dupliquer", "dupCell"), ("Verrouiller la zone", "lockCell"),
+        Sheet.ContextMenu = MenuOf(("Placement…", "placement"), ("Aspect du calque…", "layerStyle"), ("Inspecter les arêtes", "inspectEdges"),
+            ("Préparer la découpe…", "cutout"), ("Cadre et masque…", "frame"), ("Subdiviser…", "split"),
+            ("Grouper", "group"), ("Fusionner", "merge"), ("Dupliquer", "dupCell"), ("Verrouiller la zone", "lockCell"),
             ("Retirer la photo", "clearPhoto"), ("Supprimer la zone", "deleteCell"));
         Film.ContextMenu = PhotoMenu();
         PhotoWall.ContextMenu = PhotoMenu();
         Refresh();
     }
 
-    private ContextMenu PhotoMenu() => MenuOf(("Placer", "place"), ("Informations et nom…", "photoInfo"),
-        ("Rotation de 90°", "rotatePhoto"), ("Favori", "favorite"), ("Dupliquer", "dupPhoto"),
+    private ContextMenu PhotoMenu() => MenuOf(("Placer", "place"), ("Préparer la découpe…", "cutout"), ("Recadrer la sélection automatiquement", "autoCutout"),
+        ("Composer la sélection", "composeSelection"), ("Ajouter en calques", "addPhotoLayers"), ("Informations et nom…", "photoInfo"),
+        ("Tourner à gauche de 90°", "turnLeft"), ("Tourner à droite de 90°", "turnRight"), ("Favori", "favorite"), ("Dupliquer", "dupPhoto"),
         ("Avancer dans l’ordre", "photoUp"), ("Reculer dans l’ordre", "photoDown"), ("Supprimer", "removePhoto"));
 
     private void BuildMenus()
@@ -147,32 +158,40 @@ public partial class MainWindow : Window
         Menu("_Affichage", ("Ajuster à la fenêtre", "fit", null), ("Zoom avant", "zoomIn", null), ("Zoom arrière", "zoomOut", null),
             ("Plein écran", "fullscreen", "F11"), ("Aperçu propre", "clean", null), ("Toutes les pages", "overview", null),
             ("Règles", "rulers", null), ("Grille", "showGrid", null), ("Guides et sécurité", "guides", null),
-            ("Zone imprimable", "printable", null), ("Magnétisme", "snap", null), ("Bande de photos", "film", null), ("Inspecteur", "inspector", null),
+            ("Zone imprimable", "printable", null), ("Aimants…", "magnets", null), ("Bande de photos", "film", null), ("Inspecteur", "inspector", null),
             ("Comparaison côte à côte", "compareSide", null), ("Comparaison par séparateur", "compareSplit", null), ("Espaces de travail…", "workspacePreset", null));
-        Menu("_Photos", ("Bibliothèque", "photos", null), ("Importer…", "import", null), ("Placer la sélection", "place", null),
-            ("Nom et répétitions…", "photoInfo", null), ("Rotation", "rotatePhoto", null), ("Favoris", "favorite", null),
+        Menu("_Photos", ("Bibliothèque", "photos", null), ("Importer…", "import", null),
+            ("Tourner à gauche de 90°", "turnLeft", null), ("Tourner à droite de 90°", "turnRight", null),
+            ("Préparer la découpe…", "cutout", null), ("Recadrer la sélection automatiquement", "autoCutout", null),
+            ("Composer la sélection", "composeSelection", null), ("Ajouter en calques", "addPhotoLayers", null),
+            ("Placer la sélection", "place", null), ("Favoris", "favorite", null), ("Nom et répétitions…", "photoInfo", null),
             ("Dupliquer", "dupPhoto", null), ("Avancer dans l’ordre", "photoUp", null), ("Reculer dans l’ordre", "photoDown", null),
             ("Supprimer", "removePhoto", null));
-        Menu("_Composition", ("Composer", "composer", null), ("Grille intelligente…", "grid", null), ("Bibliothèque de modèles…", "templates", null),
-            ("Enregistrer comme modèle…", "saveTemplate", null), ("Subdiviser…", "split", null), ("Ajouter une zone libre…", "addCell", null),
-            ("Fusionner les zones", "merge", null), ("Aligner et distribuer…", "align", null), ("Grouper", "group", null),
-            ("Dégrouper", "ungroup", null), ("Dupliquer la zone", "dupCell", null), ("Remonter la zone", "frontCell", null),
-            ("Descendre la zone", "backCell", null), ("Supprimer la zone", "deleteCell", null),
-            ("Paginer", "paginate", null), ("Mode de pagination…", "flow", null), ("Insérer une page vierge", "newPage", null));
-        Menu("_Réglages", ("Développer la photo", "lab", null), ("AUTO NATURAL", "autoNatural", null),
-            ("AUTO sur une sélection…", "autoOptions", null), ("Bibliothèque de LUTs…", "lutLibrary", null),
-            ("Simulations argentiques…", "films", null), ("Presets…", "presets", null), ("Courbes…", "curves", null),
-            ("Effets créatifs…", "creativeEffects", null), ("Atelier de dessin…", "artwork", null),
+        Menu("_Réglages", ("Développer la photo", "lab", null), ("Tourner à gauche de 90°", "turnLeft", null), ("Tourner à droite de 90°", "turnRight", null),
+            ("AUTO NATURAL", "autoNatural", null), ("Bibliothèque de LUTs…", "lutLibrary", null), ("Effets créatifs…", "creativeEffects", null),
+            ("Atelier de dessin…", "artwork", null),
+            ("AUTO sur une sélection…", "autoOptions", null), ("Courbes…", "curves", null), ("Simulations argentiques…", "films", null),
+            ("Presets…", "presets", null),
             ("Copier le développement…", "copyDev", null), ("Coller le développement…", "pasteDev", null),
             ("Profil ICC d’épreuve…", "proof", null), ("Placement…", "placement", null), ("Cadre et masque…", "frame", null),
             ("Copier le placement", "copyPlacement", null), ("Coller le placement", "pastePlacement", null),
             ("Copier le cadre", "copyFrame", null), ("Coller le cadre", "pasteFrame", null));
+        Menu("_Composition", ("Composer", "composer", null), ("Grille intelligente…", "grid", null), ("Paginer", "paginate", null),
+            ("Calques de la planche…", "layers", null), ("Aspect du calque…", "layerStyle", null), ("Inspecter les arêtes", "inspectEdges", "A"),
+            ("Coller deux arêtes…", "joinEdges", null), ("Superposition", "overlap", null), ("Bibliothèque de modèles…", "templates", null),
+            ("Enregistrer comme modèle…", "saveTemplate", null), ("Subdiviser…", "split", null), ("Ajouter une zone libre…", "addCell", null),
+            ("Fusionner les zones", "merge", null), ("Aligner et distribuer…", "align", null), ("Grouper", "group", null),
+            ("Dupliquer la zone", "dupCell", null), ("Remonter la zone", "frontCell", null),
+            ("Descendre la zone", "backCell", null), ("Supprimer la zone", "deleteCell", null),
+            ("Mode de pagination…", "flow", null), ("Insérer une page vierge", "newPage", null));
         Menu("_Impression", ("Préparer l’impression…", "print", "Ctrl+P"), ("Format, marges et repères…", "paper", null),
             ("Exporter les planches…", "export", null));
         Menu("_Extensions", ("Gestionnaire…", "plugins", null), ("Éditeur externe…", "externalEditor", null),
             ("Réimporter la version externe", "externalReturn", null), ("Importer un preset XMP…", "xmp", null));
-        Menu("_Aide", ("Démarrage et raccourcis", "help", null), ("Diagnostic et journal…", "diagnostic", null),
-            ("À propos et crédits", "credits", null));
+        Menu("_Aide", ("Manuel en français…", "help", "F1"), ("User Manual in English…", "manualEn", null),
+            ("", "-", null), ("Prise en main…", "quickStart", null), ("Raccourcis clavier et souris…", "shortcuts", null),
+            ("Aide contextuelle  ?", "contextHelp", null), ("", "-", null),
+            ("Dépannage…", "troubleshoot", null), ("Diagnostic et journal…", "diagnostic", null), ("À propos et crédits", "credits", null));
     }
 
     private MenuItem Entry(string caption, string action, string? shortcut = null)
@@ -180,6 +199,8 @@ public partial class MainWindow : Window
         var item = new MenuItem { Header = caption, InputGestureText = shortcut ?? "", Tag = action,
             Foreground = (Brush)FindResource("Text") };
         if (action != "recent") item.Click += ActionClick;
+        if (action == "group") _groupCommands.Add(item);
+        if (action == "contextHelp") { item.IsCheckable = true; _contextHelpMenu = item; }
         return item;
     }
 
@@ -206,7 +227,9 @@ public partial class MainWindow : Window
                 (Key.D, true) when !text => "duplicate",
                 (Key.V, true) when !text => "paste", (Key.A, true) when !text => "all",
                 (Key.Delete, false) when !text => _showPhotos ? "removePhoto" : "clearPhoto",
-                (Key.Escape, false) => "none", (Key.F11, false) => "fullscreen",
+                (Key.A, false) when !text && !_showPhotos && !_inLab && !_inPrint && Keyboard.Modifiers == ModifierKeys.None => "inspectEdges",
+                (Key.Escape, false) => Sheet.InspectingEdges ? "inspectEdges" : "none", (Key.F11, false) => "fullscreen",
+                (Key.F1, false) => "help",
                 (Key.PageUp, false) when !text => _inPrint ? "printPrev" : "prev",
                 (Key.PageDown, false) when !text => _inPrint ? "printNext" : "next",
                 _ => null
@@ -229,12 +252,22 @@ public partial class MainWindow : Window
                 menu.IsOpen = true;
                 return;
             }
+            if (action == "labMore")
+            {
+                var menu = MenuOf(("Autres modes AUTO…", "autoOptions"), ("Courbes et niveaux…", "curves"),
+                    ("Argentique…", "films"), ("Presets…", "presets"),
+                    ("Copier les réglages…", "copyDev"), ("Coller les réglages…", "pasteDev"));
+                menu.PlacementTarget = item;
+                menu.IsOpen = true;
+                return;
+            }
             await RunAsync(() => Act(action));
         }
     }
 
     private async Task Act(string action)
     {
+        FlushZoneEdits();
         CommitDraft();
         if (await PrintAction(action)) return;
         if (await LabAction(action)) return;
@@ -279,7 +312,13 @@ public partial class MainWindow : Window
             case "none": _vm.Cells.Clear(); _selected.Clear(); RefreshPhotos(true); Refresh(); break;
             case "preferences": SettingsDialog(); break;
             case "workspacePreset": WorkspaceProfiles(); break;
-            case "photos": _inPrint = _inLab = _fromPrint = false; _showPhotos = true; _panel = "Photo"; Refresh(); break;
+            case "photos":
+                _inPrint = _inLab = _fromPrint = false;
+                _showPhotos = true;
+                _panel = "Photo";
+                Refresh();
+                if (PhotoWall.SelectedItems.OfType<PhotoItem>().LastOrDefault() is { } selected) PhotoWall.ScrollIntoView(selected);
+                break;
             case "composer": _inPrint = _inLab = _fromPrint = false; _showPhotos = false; _panel = "Page"; Refresh(); break;
             case "panelPage": _inLab = false; _showPhotos = false; _panel = "Page"; Refresh(); break;
             case "panelCell": _inLab = false; _showPhotos = false; _panel = "Zone"; Refresh(); break;
@@ -311,19 +350,34 @@ public partial class MainWindow : Window
             case "templates": TemplateDialog(); break;
             case "saveTemplate": SaveTemplate(); break;
             case "paginate": Paginate(); break;
+            case "cutout": await PreparePhoto(); break;
+            case "autoCutout": await AutoPrepareSelection(); break;
+            case "composeSelection": ComposeSelection(); break;
+            case "addPhotoLayers": AddPhotoLayers(SelectedPhotos().Select(p => p.Id).ToArray()); break;
+            case "magnets": MagnetDialog(); break;
+            case "inspectEdges": ToggleEdgeInspection(); break;
+            case "joinEdges": JoinEdges(); break;
+            case "overlap": ToggleOverlap(); break;
+            case "layers": LayerStack(); break;
+            case "layerStyle": OpenZoneInspector(); break;
+            case "layerTop": ReorderLayers(Geometry.MaxCells); break;
+            case "layerBottom": ReorderLayers(-Geometry.MaxCells); break;
             case "flow": FlowDialog(); break;
             case "paper": PaperDialog(); break;
             case "split": SplitDialog(); break;
-            case "addCell": BoundsDialog(true); break;
-            case "bounds": BoundsDialog(false); break;
+            case "addCell": AddZoneDialog(); break;
+            case "bounds": OpenZoneInspector(); break;
             case "merge": Merge(); break;
             case "align": AlignDialog(); break;
-            case "group": EditRegions(r => r with { Group = Guid.NewGuid().ToString("N") }, group: true); break;
-            case "ungroup": EditRegions(r => r with { Group = null }); break;
-            case "lockCell": EditRegions(r => r with { Locked = !r.Locked }, allowLocked: true); break;
+            case "group": if (_vm.Cells.Count > 1) EditRegions(r => r, group: true); break;
+            case "ungroup":
+                var ungrouped = Geometry.Ungroup(_vm.Page, _vm.Cells);
+                if (!ReferenceEquals(ungrouped, _vm.Page)) _vm.Update(ungrouped);
+                break;
+            case "lockCell": SetZoneLocks(); break;
             case "dupCell": DuplicateCell(); break;
-            case "frontCell": ReorderCell(1); break;
-            case "backCell": ReorderCell(-1); break;
+            case "frontCell": ReorderLayers(1); break;
+            case "backCell": ReorderLayers(-1); break;
             case "deleteCell": DeleteCells(); break;
             case "frame": FrameDialog(); break;
             case "placement": PlacementDialog(); break;
@@ -336,13 +390,19 @@ public partial class MainWindow : Window
             case "clearPhoto": EditPlacements(p => p with { PhotoId = null }); break;
             case "place": Put(_vm.Cells.Count == 1 ? _vm.Cells.Single() : null, SelectedPhotos().Select(p => p.Id).ToArray()); break;
             case "photoInfo": PhotoDialog(); break;
-            case "rotatePhoto": EditPhotos(p => p with { Turns = (p.Turns + 1) % 4 }); break;
+            case "turnLeft": QuarterTurn(-1); break;
+            case "turnRight": QuarterTurn(1); break;
             case "favorite": EditPhotos(p => p with { Favorite = !p.Favorite }); break;
             case "dupPhoto": DuplicatePhotos(); break;
             case "removePhoto": RemovePhotos(); break;
             case "photoUp": ReorderPhotos(-1); break;
             case "photoDown": ReorderPhotos(1); break;
-            case "help": Help(); break;
+            case "help": ShowManual(false); break;
+            case "manualEn": ShowManual(true); break;
+            case "quickStart": ShowManual(false, "Prise en main"); break;
+            case "shortcuts": ShowManual(false, "Raccourcis"); break;
+            case "troubleshoot": ShowManual(false, "Dépannage"); break;
+            case "contextHelp": ToggleContextHelp(); break;
             case "diagnostic": Diagnostic(); break;
             case "credits": Credits(); break;
         }
@@ -399,6 +459,13 @@ public partial class MainWindow : Window
         RedoButton.IsEnabled = _vm.History.CanRedo && _draft is null;
         Title = $"CADRA — {AppTitle}{(_vm.Dirty ? " *" : "")}";
         ComposeWorkspace.Visibility = _showPhotos || _inLab || _inPrint ? Visibility.Collapsed : Visibility.Visible;
+        ComposeActions.Visibility = ComposeWorkspace.Visibility;
+        if (ComposeWorkspace.Visibility != Visibility.Visible || Sheet.View.Clean || Sheet.View.MultiPage)
+            Sheet.InspectingEdges = false;
+        EdgeInspectButton.Content = Sheet.InspectingEdges ? "Arêtes  ✓" : "Arêtes";
+        OverlapButton.Content = _vm.Page.AllowOverlap ? "Superposition  ✓" : "Superposition";
+        EdgeInspectButton.BorderBrush = (Brush)FindResource(Sheet.InspectingEdges ? "Muted" : "Line");
+        OverlapButton.BorderBrush = (Brush)FindResource(_vm.Page.AllowOverlap ? "Muted" : "Line");
         LabWorkspace.Visibility = _inLab ? Visibility.Visible : Visibility.Collapsed;
         PrintWorkspace.Visibility = _inPrint ? Visibility.Visible : Visibility.Collapsed;
         PrintTab.BorderBrush = (Brush)FindResource(_inPrint ? "Muted" : "Line");
@@ -418,6 +485,13 @@ public partial class MainWindow : Window
         Metrics.Text = $"{paper.Width:0.##} × {paper.Height:0.##} mm    ·    {used} placée(s)    ·    {_vm.Photos.Count - used} non placée(s)";
         RefreshPhotos();
         RefreshInspector();
+        var grouped = Selection().Any(c => c.Region.Group is not null);
+        foreach (var item in _groupCommands)
+        {
+            item.Header = grouped ? "Dégrouper" : "Grouper";
+            item.Tag = grouped ? "ungroup" : "group";
+            item.IsEnabled = grouped || _vm.Cells.Count > 1;
+        }
         Sheet.InvalidateVisual();
         RefreshLabPreview();
         RefreshPrintPreview();

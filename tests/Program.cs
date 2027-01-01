@@ -20,6 +20,7 @@ internal static partial class Program
     {
         if (args.Contains("--printers")) return Printers();
         if (args.Contains("--hp-media")) return HpMedia();
+        if (args.Contains("--bench-unplaced")) return UnplacedBenchmark();
         if (args.FirstOrDefault() == "--references") return References(args);
         var root = Path.GetFullPath(args.FirstOrDefault() ?? Path.Combine("artifacts", "qa"));
         Directory.CreateDirectory(root);
@@ -70,6 +71,21 @@ internal static partial class Program
             Assert(project.Pages.Select(p => p.Placements.Count).SequenceEqual([16, 16, 16, 16, 16, 16, 4]));
             Assert(project.Pages.SelectMany(p => Geometry.Cells(p).Select(c => p.Placements.GetValueOrDefault(c.Id)?.PhotoId))
                 .OfType<Guid>().SequenceEqual(photos.Select(p => p.Id)));
+        });
+
+        Test("Filtre inutilisées : pages multiples, répétitions, ordre et placements sans photo", () =>
+        {
+            var cells = Geometry.Cells(grid);
+            var first = grid with { Placements = grid.Placements.Add(cells[0].Id, new Placement(photos[0].Id, Locked: true)) };
+            var second = grid with { Id = Guid.NewGuid(), Placements = grid.Placements
+                .Add(cells[0].Id, new Placement(photos[0].Id))
+                .Add(cells[1].Id, new Placement(photos[2].Id))
+                .Add(cells[2].Id, new Placement(null, Locked: true)) };
+            var sample = source with { Photos = [.. photos.Take(5)], Pages = [first, second] };
+            Assert(Pagination.Unplaced(sample, [photos[4], photos[0], photos[1], photos[2]])
+                .Select(p => p.Id).SequenceEqual([photos[4].Id, photos[1].Id]));
+            Assert(Pagination.Unplaced(sample with { Pages = [first] }, sample.Photos)
+                .Select(p => p.Id).SequenceEqual(photos.Skip(1).Take(4).Select(p => p.Id)));
         });
 
         Test("Remplacement, dépôt multiple, cadrage conservé et verrouillage", () =>
@@ -253,6 +269,8 @@ internal static partial class Program
         {
             Phase2(root, photos, project);
             Phase3(root, photos);
+            Cutouts(root, photos[0]);
+            Composition(root);
         }
         Console.WriteLine($"{_passed} réussi(s), {_failed} en échec.");
         return _failed == 0 ? 0 : 1;

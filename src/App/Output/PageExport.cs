@@ -75,7 +75,7 @@ public static class PageExport
                         var page = Prepare(pages[n]);
                         var canvas = pdf.BeginPage((float)page.Paper.Width * pointsPerMm, (float)page.Paper.Height * pointsPerMm);
                         canvas.Scale(pointsPerMm);
-                        PageRenderer.DrawOutput(canvas, page, photos, options.Dpi / 25.4, project, cancel);
+                        PageRenderer.DrawOutput(canvas, page, photos, options.Dpi / 25.4, project, cancel, pdf: true);
                         pdf.EndPage();
                         progress?.Report(n + 1);
                     }

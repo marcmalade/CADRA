@@ -33,15 +33,17 @@
     <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
       <DockPanel Margin="12,8">
         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-          <Button x:Name="ComposeTab" Content="COMPOSER" Click="ActionClick" Tag="composer" Margin="0,0,4,0"/>
           <Button x:Name="PhotosTab" Content="PHOTOS" Click="ActionClick" Tag="photos"/>
           <Button x:Name="DevelopTab" Content="AJUSTER" Click="ActionClick" Tag="lab" Margin="4,0,0,0"/>
+          <Button x:Name="ComposeTab" Content="COMPOSER" Click="ActionClick" Tag="composer" Margin="4,0,0,0"/>
           <Button x:Name="PrintTab" Content="IMPRIMER" Click="ActionClick" Tag="print" Margin="4,0,0,0"/>
           <Border Width="1" Margin="13,2" Background="{StaticResource Line}"/>
           <Button Content="Importer…" Style="{StaticResource Primary}" Click="ActionClick" Tag="import" ToolTip="Importer des photos · Ctrl+I"/>
-          <Button Content="Grille…" Click="ActionClick" Tag="grid" Margin="5,0,0,0"/>
-          <Button Content="Modèles…" Click="ActionClick" Tag="templates" Margin="5,0,0,0"/>
-          <Button Content="Paginer" Click="ActionClick" Tag="paginate" Margin="5,0,0,0" ToolTip="Répartir les photos selon le mode de pagination"/>
+          <StackPanel x:Name="ComposeActions" Orientation="Horizontal">
+            <Button Content="Grille…" Click="ActionClick" Tag="grid" Margin="5,0,0,0"/>
+            <Button Content="Paginer" Click="ActionClick" Tag="paginate" Margin="5,0,0,0" ToolTip="Répartir les photos selon le mode de pagination"/>
+            <Button Content="Modèles…" Click="ActionClick" Tag="templates" Margin="5,0,0,0"/>
+          </StackPanel>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
           <Button x:Name="UndoButton" Content="↶" FontSize="16" Click="ActionClick" Tag="undo" ToolTip="Annuler · Ctrl+Z"
@@ -53,10 +55,22 @@
       </DockPanel>
     </Border>
     <Border DockPanel.Dock="Bottom" Background="{StaticResource Base}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
-      <DockPanel Margin="11,5">
-        <Button DockPanel.Dock="Right" x:Name="CancelImport" Content="Annuler" Visibility="Collapsed" Margin="8,0,0,0"/><TextBlock DockPanel.Dock="Right" x:Name="Metrics" Foreground="{StaticResource Muted}" FontSize="11"/>
-        <TextBlock x:Name="Status" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
-      </DockPanel>
+      <StackPanel>
+        <Border x:Name="HelpStrip" Visibility="Collapsed" Background="{StaticResource Panel}" Padding="11,5,11,4"
+                Height="59" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+          <StackPanel>
+            <TextBlock x:Name="HelpHintTitle" Foreground="#8AD9E7" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="HelpHintText" Foreground="{StaticResource Text}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+          </StackPanel>
+        </Border>
+        <DockPanel Margin="9,3">
+          <Button x:Name="HelpToggle" DockPanel.Dock="Left" Content="?" Tag="contextHelp" Click="ActionClick" Padding="8,1" Margin="0,0,7,0"
+                  ToolTip="Activer ou désactiver l’aide contextuelle" AutomationProperties.Name="Aide contextuelle"/>
+          <Button DockPanel.Dock="Right" x:Name="CancelImport" Content="Annuler" Visibility="Collapsed" Margin="8,0,0,0"/>
+          <TextBlock DockPanel.Dock="Right" x:Name="Metrics" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center"/>
+          <TextBlock x:Name="Status" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" VerticalAlignment="Center"/>
+        </DockPanel>
+      </StackPanel>
     </Border>
     <Grid>
       <Grid.ColumnDefinitions>
@@ -66,13 +80,24 @@
       </Grid.ColumnDefinitions>
       <Grid x:Name="ComposeWorkspace">
         <Grid.RowDefinitions>
+          <RowDefinition Height="39"/>
           <RowDefinition Height="*"/>
           <RowDefinition Height="39"/>
           <RowDefinition x:Name="FilmGutter" Height="4"/>
           <RowDefinition x:Name="FilmRow" Height="122"/>
         </Grid.RowDefinitions>
-        <local:SheetView x:Name="Sheet" Grid.Row="0" Focusable="True" ClipToBounds="True" AutomationProperties.Name="Page de composition"/>
-        <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
+        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+          <StackPanel Orientation="Horizontal" Margin="8,4">
+            <Button Content="Aimants…" Click="ActionClick" Tag="magnets" ToolTip="Réglages des contours, axes et grille"/>
+            <Button x:Name="EdgeInspectButton" Content="Arêtes" Click="ActionClick" Tag="inspectEdges" Margin="5,0,0,0"
+                    ToolTip="Inspecter ou raccorder deux arêtes · A"/>
+            <Button x:Name="OverlapButton" Content="Superposition" Click="ActionClick" Tag="overlap" Margin="5,0,0,0"
+                    ToolTip="Autoriser les calques à se recouvrir sur cette planche"/>
+            <Button Content="Calques…" Click="ActionClick" Tag="layers" Margin="8,0,0,0" ToolTip="Sélectionner un calque dans la pile"/>
+          </StackPanel>
+        </Border>
+        <local:SheetView x:Name="Sheet" Grid.Row="1" Focusable="True" ClipToBounds="True" AutomationProperties.Name="Page de composition"/>
+        <Border Grid.Row="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
           <DockPanel Margin="8,4">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
               <Button Content="−" Click="ActionClick" Tag="zoomOut" ToolTip="Réduire le zoom" Padding="8,2"/>
@@ -90,9 +115,9 @@
             </StackPanel>
           </DockPanel>
         </Border>
-        <GridSplitter x:Name="FilmSplitter" Grid.Row="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+        <GridSplitter x:Name="FilmSplitter" Grid.Row="3" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                       ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"/>
-        <Border x:Name="FilmBorder" Grid.Row="3" Background="{StaticResource Panel}" Padding="8,6">
+        <Border x:Name="FilmBorder" Grid.Row="4" Background="{StaticResource Panel}" Padding="8,6">
           <ListBox x:Name="Film" SelectionMode="Extended" ItemsPanel="{StaticResource HorizontalPhotos}"
                    ItemTemplate="{StaticResource Thumbnail}" ScrollViewer.HorizontalScrollBarVisibility="Auto"
                    ScrollViewer.VerticalScrollBarVisibility="Disabled" SelectionChanged="PhotoSelectionChanged"
@@ -102,14 +127,19 @@
       </Grid>
       <DockPanel x:Name="PhotoWorkspace" Visibility="Collapsed" Background="{StaticResource Work}">
         <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="12,10">
-          <StackPanel Orientation="Horizontal">
+          <WrapPanel Orientation="Horizontal">
             <TextBox x:Name="Filter" Width="180" ToolTip="Filtrer par nom, appareil ou objectif" TextChanged="PhotoFilterChanged"
                      AutomationProperties.Name="Rechercher des photos"/>
             <ComboBox x:Name="SortChoice" Width="124" Margin="7,0" SelectionChanged="PhotoFilterChanged" AutomationProperties.Name="Trier les photos"/>
+            <ComboBox x:Name="PhotoTypeChoice" Width="112" Margin="0,0,6,0" SelectionChanged="PhotoFilterChanged" AutomationProperties.Name="Originaux ou découpes"/>
             <CheckBox x:Name="FavoritesOnly" Content="Favoris" VerticalAlignment="Center" Click="PhotoFilterChanged" Margin="2,0,9,0"/>
-            <Button Content="Dossier…" Click="ActionClick" Tag="importFolder"/>
-            <Button Content="Coller" Click="ActionClick" Tag="paste" Margin="5,0,0,0"/>
-          </StackPanel>
+            <Button Content="↶ 90°" Click="ActionClick" Tag="turnLeft" AutomationProperties.Name="Tourner à gauche de 90°" ToolTip="Tourner la sélection à gauche de 90°"/>
+            <Button Content="↷ 90°" Click="ActionClick" Tag="turnRight" Margin="4,0,0,0" AutomationProperties.Name="Tourner à droite de 90°" ToolTip="Tourner la sélection à droite de 90°"/>
+            <Button Content="Découpe…" Click="ActionClick" Tag="cutout" Margin="8,0,0,0"/>
+            <Button Content="Composer la sélection" Click="ActionClick" Tag="composeSelection" Style="{StaticResource Primary}" Margin="6,0,0,0"/>
+            <Button Content="Ajouter en calques" Click="ActionClick" Tag="addPhotoLayers" Margin="5,0,0,0"/>
+            <Button Content="Dossier…" Click="ActionClick" Tag="importFolder" Margin="6,0,0,0"/>
+          </WrapPanel>
         </Border>
         <ListBox x:Name="PhotoWall" Margin="9" SelectionMode="Extended" ItemsPanel="{StaticResource PhotoWall}"
                  ItemTemplate="{StaticResource WallThumbnail}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -123,13 +153,14 @@
             <TextBlock x:Name="LabTitle" DockPanel.Dock="Right" MaxWidth="160" HorizontalAlignment="Right" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" Margin="8,0,0,0" Foreground="{StaticResource Muted}"/>
             <WrapPanel Orientation="Horizontal">
-              <Button Content="AUTO NATURAL" Tag="autoNatural" Click="ActionClick" Style="{StaticResource Primary}"/>
-              <Button Content="AUTO…" Tag="autoOptions" Click="ActionClick" Margin="4,0,0,0"/>
-              <Button Content="LUTs…" Tag="lutLibrary" Click="ActionClick" Margin="10,0,0,0"/>
-              <Button Content="Argentique…" Tag="films" Click="ActionClick" Margin="4,0,0,0"/>
-              <Button Content="Presets…" Tag="presets" Click="ActionClick" Margin="4,0,0,0"/>
+              <Button Content="↶ 90°" Tag="turnLeft" Click="ActionClick" AutomationProperties.Name="Tourner à gauche de 90°" ToolTip="Tourner la photo à gauche de 90°"/>
+              <Button Content="↷ 90°" Tag="turnRight" Click="ActionClick" Margin="4,0,0,0" AutomationProperties.Name="Tourner à droite de 90°" ToolTip="Tourner la photo à droite de 90°"/>
+              <Button Content="Découpe…" Tag="cutout" Click="ActionClick" Margin="7,0,0,0"/>
+              <Button Content="AUTO NATURAL" Tag="autoNatural" Click="ActionClick" Style="{StaticResource Primary}" Margin="7,0,0,0"/>
+              <Button Content="LUTs…" Tag="lutLibrary" Click="ActionClick" Margin="7,0,0,0"/>
               <Button Content="Effets…" Tag="creativeEffects" Click="ActionClick" Margin="7,0,0,0"/>
               <Button Content="Dessin…" Tag="artwork" Click="ActionClick" Margin="4,0,0,0"/>
+              <Button Content="Plus…" Tag="labMore" Click="ActionClick" Margin="4,0,0,0" ToolTip="Autres outils de développement et de création"/>
               <Button x:Name="ReturnToPrint" Content="Retour à l’impression" Tag="print" Click="ActionClick" Margin="7,0,0,0" Visibility="Collapsed"/>
             </WrapPanel>
           </DockPanel>
@@ -243,6 +274,8 @@
               <TextBlock Text="Impression" FontSize="19" FontWeight="SemiBold"/>
               <TextBlock x:Name="PrintSummary" Margin="0,10" TextWrapping="Wrap"/>
               <Button Content="Imprimante et papier…" Tag="printSetup" Click="ActionClick"/>
+              <Button x:Name="PrintRotateButton" Content="Pivoter à 90° · papier portrait" Tag="printRotate" Click="ActionClick"
+                      ToolTip="Imprimer les pages paysage sur du papier portrait en les tournant de 90° vers la droite." Margin="0,5,0,0"/>
               <Button Content="Imprimer les pages…" Tag="printSend" Click="ActionClick" Style="{StaticResource Primary}" Margin="0,7"/>
               <CheckBox x:Name="PrintGuides" Content="Afficher la zone imprimable" IsChecked="True" Margin="0,7" Click="PrintGuidesChanged"/>
               <TextBlock x:Name="PrintWarnings" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,5,0,10"/>

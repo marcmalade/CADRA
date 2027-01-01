@@ -6,6 +6,20 @@ public static class Geometry
 {
     public const int MaxCells = 400;
 
+    public static Guid[] GroupMembers(Page page, Cell cell) => cell.Region.Group is { } group
+        ? Cells(page).Where(c => c.Region.Group == group).Select(c => c.Id).ToArray() : [cell.Id];
+
+    public static Page Ungroup(Page page, IReadOnlySet<Guid> selection)
+    {
+        var cells = Cells(page);
+        var groups = cells.Where(c => selection.Contains(c.Id)).Select(c => c.Region.Group).OfType<string>().ToHashSet();
+        if (groups.Count == 0) return page;
+        var template = page.Template;
+        foreach (var cell in cells.Where(c => c.Region.Group is { } group && groups.Contains(group)))
+            template = Rewrite(template, cell.Id, r => r with { Group = null });
+        return page with { Template = template, Edited = true };
+    }
+
     public static ImmutableArray<Cell> Cells(Page page)
     {
         if (!page.Content.Valid || !page.Printable.Valid || !page.Paper.Bounds.Valid)
@@ -124,7 +138,17 @@ public static class Geometry
     public static Page SetBounds(Page page, IReadOnlyDictionary<Guid, Box> bounds, bool exact = true)
     {
         var template = page.Template;
-        foreach (var cell in Cells(page).Where(c => bounds.ContainsKey(c.Id)))
+        var cells = Cells(page);
+        var moved = cells.Where(c => bounds.ContainsKey(c.Id)).ToArray();
+        var placements = page.Placements;
+        if (moved.Any(c => placements.ContainsKey(c.Id) && !template.Floating.Any(f => f.Region.Id == c.Id)))
+        {
+            // Moving a tree leaf to the floating list must preserve its layer order.
+            var order = cells.Where(c => placements.ContainsKey(c.Id)).OrderBy(c => placements[c.Id].Stack).ToArray();
+            for (var i = 0; i < order.Length; i++)
+                placements = placements.SetItem(order[i].Id, placements[order[i].Id] with { Stack = i + 1 });
+        }
+        foreach (var cell in moved)
         {
             if (cell.Region.Locked || page.Placements.GetValueOrDefault(cell.Id)?.Locked == true)
                 throw new InvalidDataException("Une zone sélectionnée est verrouillée.");
@@ -133,6 +157,12 @@ public static class Geometry
             var box = b.Inset(new(-inset.Left, -inset.Top, -inset.Right, -inset.Bottom));
             var replacement = new Floating(cell.Region with { Exact = null, Weight = 1 },
                 box.RelativeTo(page.Content), exact ? box.W : null, exact ? box.H : null);
+            var floating = template.Floating.FirstOrDefault(f => f.Region.Id == cell.Id);
+            if (floating is not null)
+            {
+                template = template with { Floating = template.Floating.Replace(floating, replacement) };
+                continue;
+            }
             // Keep the band's original proportions when moving one leaf out of the tree.
             var nested = Parent(template, cell.Id) is not null;
             template = Rewrite(template, cell.Id, old => nested ? old with
@@ -141,7 +171,7 @@ public static class Geometry
             } : null);
             template = template with { Floating = template.Floating.Add(replacement) };
         }
-        return page with { Template = template with { Recipe = null }, Edited = true };
+        return page with { Template = template with { Recipe = null }, Placements = placements, Edited = true };
     }
 
     public static Template Duplicate(Template template, out Dictionary<Guid, Guid> map, bool unlock = false)

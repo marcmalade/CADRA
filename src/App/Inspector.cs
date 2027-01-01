@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Cadra.Core;
@@ -10,8 +11,28 @@ namespace Cadra;
 
 public partial class MainWindow
 {
+    private ZoneInspector? _zoneInspector;
+
+    private void FlushZoneEdits() => _zoneInspector?.Flush(endGesture: true);
+
+    private void OpenZoneInspector()
+    {
+        CompositionWorkspace();
+        Sheet.InspectingEdges = false;
+        _panel = "Zone";
+        SetInspector(true);
+        Refresh();
+    }
+
     private void RefreshInspector()
     {
+        if (_panel == "Zone" && !Sheet.InspectingEdges && _zoneInspector is { } active &&
+            ReferenceEquals(active.Page, _vm.Page) && ReferenceEquals(active.Photos, _vm.Photos) &&
+            active.Dpi == _prefs.PrintDpi && active.Selection.SetEquals(_vm.Cells)) return;
+        if (_zoneInspector is not null)
+        {
+            _zoneInspector = null;
+        }
         Inspector.Children.Clear();
         if (_panel == "Dev") { BuildDevelopmentInspector(); return; }
         void Text(string content, bool heading = false) => Inspector.Children.Add(new TextBlock
@@ -36,15 +57,19 @@ public partial class MainWindow
             if (selected.Length == 1)
             {
                 var p = selected[0];
-                Text($"{p.Width} × {p.Height} px\n{p.DpiX:0.#} × {p.DpiY:0.#} DPI" +
+                Text($"{p.DisplayWidth:0} × {p.DisplayHeight:0} px\n{p.DpiX:0.#} × {p.DpiY:0.#} DPI" +
                     (p.Camera is { Length: > 0 } ? "\n" + p.Camera : "") +
                     (p.Lens is { Length: > 0 } ? "\n" + p.Lens : ""));
             }
-            Button("Placer sur la page", "place");
+            var turns = new UniformGrid { Columns = 2, Margin = new(0, 0, 0, 4) };
+            turns.Children.Add(DevButton("↶ 90°", "turnLeft"));
+            turns.Children.Add(DevButton("↷ 90°", "turnRight"));
+            Inspector.Children.Add(turns);
+            Button("Découpe…", "cutout");
             Button("Développer…", "lab");
-            Button("Informations et répétitions…", "photoInfo");
-            Button("Pivoter de 90°", "rotatePhoto");
+            Button("Placer sur la page", "place");
             Button(selected.All(p => p.Favorite) ? "Retirer des favoris" : "Basculer les favoris", "favorite");
+            Button("Informations et répétitions…", "photoInfo");
             Button("Dupliquer", "dupPhoto");
             Button("Monter dans l’ordre", "photoUp");
             Button("Descendre dans l’ordre", "photoDown");
@@ -53,26 +78,75 @@ public partial class MainWindow
         }
         if (_panel == "Zone")
         {
+            if (Sheet.InspectingEdges)
+            {
+                var order = PageRenderer.LayerOrder(page);
+                void EdgeInfo(string label, SelectedEdge selection)
+                {
+                    var edge = selection.Pick;
+                    var a = edge.Edge.A;
+                    var b = edge.Edge.B;
+                    var angle = Math.IEEERemainder(edge.Tangent.Along.Angle + 360, 360);
+                    var z = Array.FindIndex(order, c => c.Id == selection.Cell) + 1;
+                    Text($"{label} · {LayerName(selection.Cell)}", true);
+                    Text($"X {edge.Point.X:0.###} · Y {edge.Point.Y:0.###} mm  ·  Z {z}\n" +
+                        (edge.Edge.Curved ? $"Tangente {angle:0.###}° au point cliqué" :
+                            $"A  {a.X:0.###} / {a.Y:0.###} mm\nB  {b.X:0.###} / {b.Y:0.###} mm\nAngle {angle:0.###}°  ·  Longueur {edge.Edge.Length:0.###} mm"));
+                }
+                Text(JoinDirections[(int)_prefs.JoinDirection], true);
+                var reverse = Sheet.ReverseJoin;
+                if (Sheet.FirstEdge is { } first) EdgeInfo(reverse ? "Zone 1 · Référence" : "Zone 1 · Mobile", first);
+                else Text("Cliquez sur la première arête.");
+                if (Sheet.SecondEdge is { } second)
+                {
+                    EdgeInfo(reverse ? "Zone 2 · Mobile" : "Zone 2 · Référence", second);
+                    Button("Coller ces deux arêtes…", "joinEdges");
+                }
+                else if (Sheet.FirstEdge.HasValue) Text("Cliquez sur une arête d’un autre calque.");
+                Button("Sens et aimants…", "magnets");
+                Button("Quitter l’inspection", "inspectEdges");
+                return;
+            }
             var selected = Selection();
             if (selected.Length == 0) { Text("Sélectionnez une zone"); Button("Ajouter une zone libre…", "addCell"); return; }
-            var cell = selected[0];
-            var current = page.Placements.GetValueOrDefault(cell.Id);
-            Text(selected.Length == 1 ? current?.PhotoId is { } photo && _vm.Photos.TryGetValue(photo, out var p) ? p.Name : "Zone"
-                : $"{selected.Length} zones", true);
-            if (selected.Length == 1)
-                Text($"Cadre  {cell.Outer.W:0.##} × {cell.Outer.H:0.##} mm\nFenêtre  {cell.Inner.W:0.##} × {cell.Inner.H:0.##} mm" +
-                    (current?.PhotoId is { } pid && _vm.Photos.TryGetValue(pid, out var ph) ?
-                        $"\n{Math.Min(ph.Width / cell.Inner.W, ph.Height / cell.Inner.H) * 25.4:0} DPI indicatifs" : ""));
-            Button("Dimensions et position…", "bounds");
-            Button("Cadre et masque…", "frame");
-            if (current?.PhotoId.HasValue == true) Button("Développer…", "lab");
-            Button("Placement de la photo…", "placement");
-            Button("Subdiviser…", "split");
-            if (selected.Length > 1) { Button("Fusionner", "merge"); Button("Aligner / distribuer…", "align"); Button("Grouper", "group"); }
-            Button(cell.Region.Locked ? "Déverrouiller la zone" : "Verrouiller la zone", "lockCell");
+            var control = new ZoneInspector(page, selected, _vm.Photos, new(_prefs.InspectorPixels, _prefs.PrintDpi), (owner, next, gesture) =>
+            {
+                if (!ReferenceEquals(_zoneInspector, owner) || !ReferenceEquals(_vm.Page, owner.Page)) return;
+                owner.Accept(next);
+                try { _vm.Update(next, gesture); }
+                catch { owner.Accept(_vm.Page); throw; }
+            }, pixels =>
+            {
+                _prefs = _prefs with { InspectorPixels = pixels };
+                PersistSettings();
+            });
+            _zoneInspector = control;
+            Inspector.Children.Add(control);
+
+            if (selected.Any(c => HasLayer(page, c) && !Locked(page, c)) && PageRenderer.LayerOrder(page).Count(c => HasLayer(page, c)) > 1)
+            {
+                Text("Ordre des calques", true);
+                var stack = new UniformGrid { Columns = 2, Rows = 2, Margin = new Thickness(0, 0, 0, 7) };
+                foreach (var (caption, action) in new[] { ("Monter", "frontCell"), ("Descendre", "backCell"), ("Au premier plan", "layerTop"), ("À l’arrière-plan", "layerBottom") })
+                {
+                    var button = new Button { Content = caption, Tag = action, Margin = new Thickness(1), Padding = new Thickness(3) };
+                    button.Click += ActionClick;
+                    stack.Children.Add(button);
+                }
+                Inspector.Children.Add(stack);
+            }
+            Button(selected.All(c => Locked(page, c)) ? "Déverrouiller la sélection" : "Verrouiller la sélection", "lockCell");
+            Button("Cadre et masque avancés…", "frame");
+            var hasPhoto = selected.Any(c => page.Placements.GetValueOrDefault(c.Id)?.PhotoId.HasValue == true);
+            if (hasPhoto) Button("Placement de la photo…", "placement");
+            if (selected.Length == 1 && hasPhoto) Button("Développer…", "lab");
+            if (selected.Length == 1) Button("Subdiviser…", "split");
+            if (selected.Length > 1) { Button("Fusionner", "merge"); Button("Aligner / distribuer…", "align"); }
+            if (selected.Any(c => c.Region.Group is not null)) Button("Dégrouper", "ungroup");
+            else if (selected.Length > 1) Button("Grouper", "group");
             Button("Ajouter une zone libre…", "addCell");
-            Button("Retirer la photo", "clearPhoto");
-            Button("Supprimer la zone", "deleteCell");
+            if (hasPhoto) Button(selected.Length == 1 ? "Retirer la photo" : "Retirer les photos", "clearPhoto");
+            Button(selected.Length == 1 ? "Supprimer la zone" : "Supprimer la sélection", "deleteCell");
             return;
         }
         Text(page.Paper.Name, true);
@@ -103,6 +177,7 @@ public partial class MainWindow
         var screen = form.Number("Étalonnage 1:1 de l’écran (%)", _prefs.ScreenScale * 100);
         var dpi = form.Number("Résolution d’impression par défaut (DPI)", _prefs.PrintDpi);
         var step = form.Number("Pas de grille et magnétisme (mm)", Sheet.View.GridStep);
+        var direction = form.Choice("Sens du raccord des arêtes", JoinDirections, JoinDirections[(int)_prefs.JoinDirection]);
         form.Text("Les profils ICC, les extensions et les paramètres du pilote se règlent dans leurs menus respectifs.");
         if (!form.Show()) return;
         var delay = seconds.Int(0, 3600);
@@ -110,6 +185,7 @@ public partial class MainWindow
         var directory = folder.Text.Trim();
         if (directory.Length > 0 && !Directory.Exists(directory)) throw new DirectoryNotFoundException("Le dossier initial est introuvable.");
         var limit = recent.Int(1, 30);
+        var gridStep = step.Value(.5, 100);
         _prefs = _prefs with
         {
             AutosaveSeconds = delay, HistoryDepth = depth.Int(1, 500), InitialFolder = directory.Length == 0 ? null : Path.GetFullPath(directory),
@@ -118,7 +194,8 @@ public partial class MainWindow
             PrintDpi = dpi.Int(72, 600)
         };
         _vm.History.Limit = _prefs.HistoryDepth;
-        ChangeView(v => v with { GridStep = step.Value(.5, 100) });
+        SetJoinDirection(direction.SelectedIndex);
+        ChangeView(v => v with { GridStep = gridStep });
         ConfigureTimer();
         ApplyInterfaceScale();
         ResizePrintPreview();
@@ -190,27 +267,13 @@ public partial class MainWindow
         form.Show();
     }
 
-    private void Help()
-    {
-        using var form = new Form(this, "Démarrage et raccourcis", 570, "Fermer");
-        form.Text("Importez des photos avec Ctrl+I ou déposez vos fichiers. Sélectionnez-les dans la bande ou l’onglet Photos.");
-        form.Text("Choisissez une grille ou un modèle puis cliquez sur Paginer. Glissez une ou plusieurs photos vers une zone. La première remplace le contenu de la zone, les suivantes occupent les zones libres.");
-        form.Text("Cliquez sur une zone pour l’inspecter. Ctrl+clic ajoute une zone à la sélection. Glissez le cadre ou sa poignée pour le déplacer ou le redimensionner. Alt+glisser déplace le cadrage. Maj+glisser échange deux photos. Double-cliquez pour ouvrir Ajuster.");
-        form.Text("Subdiviser crée des bandes imbriquées. Enregistrez la géométrie comme modèle pour la réutiliser. Ctrl+Z annule et Ctrl+Y rétablit.");
-        form.Text("Dans Ajuster, choisissez la portée, modifiez la lumière ou la couleur et comparez avec l’original. AUTO propose des paramètres éditables.");
-        form.Text("Glissez la poignée directement sur la photo en mode Séparateur. Effets et Dessin enregistrent des recettes réversibles.");
-        form.Text("Ctrl+P ouvre l’aperçu d’impression. Choisissez le papier du pilote, la plage et l’échelle. Double-cliquez sur une photo pour la corriger. Fichier → Exporter les planches crée un PDF multipage ou un lot d’images.");
-        form.Text("La molette zoome, le bouton du milieu déplace le canevas. Page précédente/suivante change de feuille. Ctrl+S enregistre et F11 bascule en plein écran.");
-        form.Show();
-    }
-
     private void Credits()
     {
         using var form = new Form(this, "À propos de CADRA", action: "Fermer");
         var logo = new BitmapImage(new Uri("pack://application:,,,/Assets/logo.png"));
         form.Add(new Image { Source = logo, Stretch = Stretch.Uniform, MaxWidth = 245, MaxHeight = 130,
             HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 3, 0, 13) });
-        form.Text("CADRA 0.3 · Seventh Moon Labs");
+        form.Text($"CADRA {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)} · Seventh Moon Labs");
         form.Text("Composition photographique pour Windows. WPF et .NET, CommunityToolkit.Mvvm, SkiaSharp et MetadataExtractor.");
         form.Show();
     }

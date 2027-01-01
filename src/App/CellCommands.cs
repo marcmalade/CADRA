@@ -1,5 +1,8 @@
 using System.IO;
+using System.Windows.Controls;
 using Cadra.Core;
+using Frame = Cadra.Core.Frame;
+using Page = Cadra.Core.Page;
 
 namespace Cadra;
 
@@ -17,12 +20,12 @@ public partial class MainWindow
             .SetItem(b, second with { PhotoId = first.PhotoId, Manual = true }) });
     }
 
-    private void EditPlacements(Func<Placement, Placement> edit, bool unlock = false)
+    private void EditPlacements(Func<Placement, Placement> edit)
     {
         var page = _vm.Page;
         var selected = Selection();
         if (selected.Length == 0) return;
-        if (selected.Any(c => c.Region.Locked || !unlock && Locked(page, c)))
+        if (selected.Any(c => Locked(page, c)))
             throw new InvalidOperationException("Une zone ou sa photo est verrouillée.");
         var items = page.Placements.ToBuilder();
         foreach (var c in selected) items[c.Id] = edit(items.GetValueOrDefault(c.Id) ?? new()) with { Manual = true };
@@ -31,9 +34,12 @@ public partial class MainWindow
 
     private void PlacementDialog()
     {
-        var c = Chosen();
-        var p = _vm.Page.Placements.GetValueOrDefault(c.Id) ?? new();
-        using var form = new Form(this, "Placement de la photo");
+        var page = _vm.Page;
+        var cells = Selection().Where(c => !c.Region.Locked && page.Placements.GetValueOrDefault(c.Id)?.PhotoId.HasValue == true).ToArray();
+        if (cells.Length == 0) throw new InvalidOperationException("Sélectionnez une zone photo modifiable.");
+        var p = page.Placements[cells[0].Id];
+        using var form = new Form(this, cells.Length == 1 ? "Placement de la photo" : $"Placement de {cells.Length} photos");
+        if (cells.Length > 1) form.Text("Les champs modifiés s’appliquent aux photos sélectionnées.");
         var mode = form.EnumChoice("Ajustement", p.Fit);
         var crop = p.Crop ?? new Box(0, 0, 1, 1);
         var cx = form.Number("Source X (%)", crop.X * 100);
@@ -55,28 +61,63 @@ public partial class MainWindow
         var degrees = form.Number("Rotation (°)", p.Degrees);
         var flip = form.Flag("Symétrie horizontale", p.Flip);
         var locked = form.Flag("Verrouiller la photo", p.Locked);
-        if (!form.Show()) return;
-        EditPlacements(old => old.Locked ? old with { Locked = locked.IsChecked == true } : old with
+        var edits = new FormEdits([mode, cx.Box, cy.Box, cw.Box, ch.Box, auto, anchor, zoom.Box, x.Box, y.Box, degrees.Box, flip, locked]);
+        if (!form.Show() || !edits.Any) return;
+        var fit = edits.Has(mode) ? (FitMode?)mode.SelectedItem : null;
+        var changeLock = edits.Flag(locked);
+        var newAnchor = edits.Has(anchor) ? (Anchor?)anchor.SelectedItem : null;
+        var cropX = edits.Value(cx, 0, 99) / 100;
+        var cropY = edits.Value(cy, 0, 99) / 100;
+        var cropW = edits.Value(cw, 1, 100) / 100;
+        var cropH = edits.Value(ch, 1, 100) / 100;
+        var items = page.Placements.ToBuilder();
+        foreach (var c in cells)
         {
-            Fit = (FitMode)mode.SelectedItem, AutoRotate = auto.IsChecked == true, Anchor = (Anchor)anchor.SelectedItem,
-            Crop = mode.SelectedItem is FitMode.Crop
-                ? new(cx.Value(0, 99) / 100, cy.Value(0, 99) / 100, cw.Value(1, 100) / 100, ch.Value(1, 100) / 100)
-                : old.Crop,
-            Zoom = zoom.Value(.05, 100), OffsetX = x.Value(-2000), OffsetY = y.Value(-2000), Degrees = degrees.Value(-3600, 3600),
-            Flip = flip.IsChecked == true, Locked = locked.IsChecked == true
-        }, unlock: true);
+            var old = items[c.Id];
+            if (old.Locked && changeLock != false) continue;
+            var source = old.Crop ?? new Box(0, 0, 1, 1);
+            Box? replacement = (fit ?? old.Fit) == FitMode.Crop && (cropX.HasValue || cropY.HasValue || cropW.HasValue || cropH.HasValue)
+                ? new(cropX ?? source.X, cropY ?? source.Y, cropW ?? source.W, cropH ?? source.H) : old.Crop;
+            items[c.Id] = old with
+            {
+                Fit = fit ?? old.Fit, AutoRotate = edits.Flag(auto) ?? old.AutoRotate, Anchor = newAnchor ?? old.Anchor,
+                Crop = replacement, Zoom = edits.Value(zoom, .05, 100) ?? old.Zoom,
+                OffsetX = edits.Value(x, -2000) ?? old.OffsetX, OffsetY = edits.Value(y, -2000) ?? old.OffsetY,
+                Degrees = edits.Value(degrees, -3600, 3600) ?? old.Degrees, Flip = edits.Flag(flip) ?? old.Flip,
+                Locked = changeLock ?? old.Locked, Manual = true
+            };
+        }
+        _vm.Update(page with { Placements = items.ToImmutable() });
     }
 
-    private void EditRegions(Func<Region, Region> edit, bool allowLocked = false, bool group = false)
+    private void EditRegions(Func<Region, Region> edit, bool group = false, bool skipLocked = false)
     {
         var cells = Selection();
-        if (cells.Length == 0) return;
         var page = _vm.Page;
-        if (!allowLocked && cells.Any(c => Locked(page, c))) throw new InvalidOperationException("Une zone sélectionnée est verrouillée.");
+        if (skipLocked) cells = cells.Where(c => !Locked(page, c)).ToArray();
+        else if (cells.Any(c => Locked(page, c))) throw new InvalidOperationException("Une zone sélectionnée est verrouillée.");
+        if (cells.Length == 0) return;
         var groupId = group ? Guid.NewGuid().ToString("N") : null;
         var template = page.Template;
         foreach (var c in cells) template = Geometry.Rewrite(template, c.Id, r => groupId is null ? edit(r) : r with { Group = groupId });
         _vm.Update(page with { Template = template, Edited = true });
+    }
+
+    private void SetZoneLocks()
+    {
+        var page = _vm.Page;
+        var cells = Selection();
+        if (cells.Length == 0) return;
+        var locking = !cells.All(c => Locked(page, c));
+        var template = page.Template;
+        var placements = page.Placements.ToBuilder();
+        foreach (var cell in cells)
+        {
+            template = Geometry.Rewrite(template, cell.Id, r => r with { Locked = locking });
+            if (!locking && placements.TryGetValue(cell.Id, out var place))
+                placements[cell.Id] = place with { Locked = false };
+        }
+        _vm.Update(page with { Template = template, Placements = placements.ToImmutable(), Edited = true });
     }
 
     private void SplitDialog()
@@ -97,9 +138,12 @@ public partial class MainWindow
 
     private void FrameDialog()
     {
-        var cell = Chosen();
+        var selected = Selection().Where(c => !Locked(_vm.Page, c)).ToArray();
+        if (selected.Length == 0) throw new InvalidOperationException("Sélectionnez une zone modifiable.");
+        var cell = selected[0];
         var prior = cell.Style;
         using var form = new Form(this, "Cadre et masque");
+        if (selected.Length > 1) form.Text("Les champs modifiés s’appliquent à toutes les zones modifiables.");
         var shape = form.EnumChoice("Masque", prior.Shape);
         var background = form.Field("Fond (#RRGGBB)", prior.Background);
         var stroke = form.Field("Bordure (#RRGGBB)", prior.Stroke);
@@ -132,19 +176,37 @@ public partial class MainWindow
             ww.Box.Text = p.WindowW.ToString();
             wh.Box.Text = p.WindowH.ToString();
         };
+        var edits = new FormEdits(new Control[] { shape, background, stroke, border.Box, pad.Box, radius.Box, ratio.Box, caption, ww.Box, wh.Box }
+            .Concat(inset.Select(f => f.Box)));
         if (!form.Show()) return;
-        var style = new Frame((Shape)shape.SelectedItem, background.Text.Trim(), stroke.Text.Trim(), border.Value(), pad.Value(),
-            radius.Value(), ratio.Value(0, 100), caption.Text.Trim(), ww.Value(), wh.Value(), imported?.SvgPath, imported?.SvgViewBox);
-        var margins = ReadInsets(inset);
-        EditRegions(r => r with { Style = style, Inset = margins });
+        var changedShape = edits.Has(shape) || imported?.SvgPath != prior.SvgPath || imported?.SvgViewBox != prior.SvgViewBox;
+        if (!changedShape && !edits.Any) return;
+        EditRegions(r =>
+        {
+            var style = r.Style ?? new();
+            var nextShape = changedShape ? (Shape)shape.SelectedItem : style.Shape;
+            return r with
+            {
+                Style = style with
+                {
+                    Shape = nextShape, Background = edits.Text(background) ?? style.Background, Stroke = edits.Text(stroke) ?? style.Stroke,
+                    Border = edits.Value(border) ?? style.Border, Padding = edits.Value(pad) ?? style.Padding,
+                    Radius = edits.Value(radius) ?? style.Radius, Ratio = edits.Value(ratio, 0, 100) ?? style.Ratio,
+                    Caption = edits.Text(caption) ?? style.Caption, WindowW = edits.Value(ww) ?? style.WindowW, WindowH = edits.Value(wh) ?? style.WindowH,
+                    SvgPath = changedShape ? (nextShape == Shape.Svg ? imported?.SvgPath : null) : style.SvgPath,
+                    SvgViewBox = changedShape ? (nextShape == Shape.Svg ? imported?.SvgViewBox : null) : style.SvgViewBox
+                },
+                Inset = new(edits.Value(inset[0]) ?? r.Inset.Left, edits.Value(inset[1]) ?? r.Inset.Top,
+                    edits.Value(inset[2]) ?? r.Inset.Right, edits.Value(inset[3]) ?? r.Inset.Bottom)
+            };
+        }, skipLocked: true);
     }
 
-    private void BoundsDialog(bool add)
+    private void AddZoneDialog()
     {
         var page = _vm.Page;
-        var region = add ? Region.Leaf() : Chosen().Region;
-        var current = add ? FindSpace(Math.Min(40, page.Content.W), Math.Min(50, page.Content.H), allowFallback: true) : Chosen().Bounds;
-        using var form = new Form(this, add ? "Nouvelle zone libre" : "Dimensions de la zone");
+        var current = FindSpace(Math.Min(40, page.Content.W), Math.Min(50, page.Content.H), allowFallback: true);
+        using var form = new Form(this, "Nouvelle zone libre");
         var x = form.Number("X (mm)", current.X);
         var y = form.Number("Y (mm)", current.Y);
         var w = form.Number("Largeur (mm)", current.W);
@@ -152,12 +214,7 @@ public partial class MainWindow
         var exact = form.Flag("Dimensions physiques fixes", true);
         if (!form.Show()) return;
         var box = new Box(x.Value(-page.Bleed), y.Value(-page.Bleed), w.Value(.5), h.Value(.5));
-        if (add) AddFloating(region, box, exact: exact.IsChecked == true);
-        else
-        {
-            if (Locked(page, Chosen())) throw new InvalidOperationException("Cette zone est verrouillée.");
-            _vm.Update(Geometry.SetBounds(page, new Dictionary<Guid, Box> { [region.Id] = box }, exact: exact.IsChecked == true));
-        }
+        AddFloating(Region.Leaf(), box, exact: exact.IsChecked == true);
     }
 
     private Box FindSpace(double w, double h, bool allowFallback = false)

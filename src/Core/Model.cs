@@ -14,8 +14,9 @@ public readonly record struct Box(double X, double Y, double W, double H)
     public bool Contains(double x, double y) => x >= X && x <= Right && y >= Y && y <= Bottom;
     public bool Contains(Box b) => b.Valid && b.X >= X - 1e-7 && b.Y >= Y - 1e-7 &&
         b.Right <= Right + 1e-7 && b.Bottom <= Bottom + 1e-7;
-    public bool Overlaps(Box b) => Math.Min(Right, b.Right) - Math.Max(X, b.X) > 1e-7 &&
-        Math.Min(Bottom, b.Bottom) - Math.Max(Y, b.Y) > 1e-7;
+    // A vector contour can round to a Skia float in millimetres before it snaps.
+    public bool Overlaps(Box b) => Math.Min(Right, b.Right) - Math.Max(X, b.X) > .00015 &&
+        Math.Min(Bottom, b.Bottom) - Math.Max(Y, b.Y) > .00015;
     public Box Inset(Insets m) => new(X + m.Left, Y + m.Top, W - m.Left - m.Right, H - m.Top - m.Bottom);
     public Box Fit(double ratio) => ratio >= Aspect
         ? new(X, CenterY - W / ratio / 2, W, W / ratio)
@@ -49,9 +50,16 @@ public enum Anchor { Center, TopLeft, Top, TopRight, Left, Right, BottomLeft, Bo
 
 public sealed record Photo(Guid Id, string Name, string Path, int Width, int Height, double DpiX, double DpiY,
     int Orientation = 1, string? Captured = null, string? Camera = null, string? Lens = null,
-    string? Profile = null, int Turns = 0, bool Favorite = false, int Repeat = 1, bool Embedded = false, DevelopState? Development = null)
+    string? Profile = null, int Turns = 0, bool Favorite = false, int Repeat = 1, bool Embedded = false,
+    DevelopState? Development = null, PhotoCutout? Cutout = null)
 {
-    public double Aspect => Math.Abs(Turns % 2) == 1 ? (double)Height / Width : (double)Width / Height;
+    public double CutoutWidth => Width * (Cutout?.Crop.W ?? 1);
+    public double CutoutHeight => Height * (Cutout?.Crop.H ?? 1);
+    public double DisplayWidth => Turns % 2 == 0 ? CutoutWidth : CutoutHeight;
+    public double DisplayHeight => Turns % 2 == 0 ? CutoutHeight : CutoutWidth;
+    public double Aspect => DisplayWidth / DisplayHeight;
+    public Photo Turn(int quarterTurns) => this with { Turns = (Turns + quarterTurns % 4 + 4) % 4 };
+    public Photo NewVersion(string name) => this with { Id = Guid.NewGuid(), Name = name, Repeat = 1, Favorite = false };
 }
 
 public sealed record Frame(Shape Shape = Shape.Rectangle, string Background = "#FFFFFF", string Stroke = "#292929",
@@ -93,7 +101,14 @@ public sealed record Frame(Shape Shape = Shape.Rectangle, string Background = "#
 
 public sealed record Placement(Guid? PhotoId = null, FitMode Fit = FitMode.Fill, bool AutoRotate = false,
     double Zoom = 1, double OffsetX = 0, double OffsetY = 0, double Degrees = 0, bool Flip = false,
-    Anchor Anchor = Anchor.Center, bool Locked = false, bool Manual = false, Box? Crop = null, DevelopState? Development = null);
+    Anchor Anchor = Anchor.Center, bool Locked = false, bool Manual = false, Box? Crop = null, DevelopState? Development = null,
+    LayerStyle? Layer = null, int Stack = 0)
+{
+    public Placement Turn(int quarterTurns) => this with
+    {
+        Degrees = Math.IEEERemainder(Degrees + 90d * quarterTurns, 360), AutoRotate = false, Manual = true
+    };
+}
 
 public sealed record Region(Guid Id, double Weight = 1, double? Exact = null, Axis Axis = Axis.Columns,
     ImmutableArray<Region> Children = default, Frame? Style = null, Insets Inset = default,

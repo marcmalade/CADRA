@@ -2,6 +2,8 @@
 
 Ouvrez **Imprimer** ou utilisez `Ctrl+P`. **Imprimante et papier…** expose les formats, supports, qualités, couleurs et modes recto verso que la file Windows déclare. **Options du pilote Windows…** donne accès aux préférences du constructeur. Le dialogue règle le ticket. L’envoi commence depuis **Imprimer les pages…** dans CADRA, après confirmation.
 
+**Pivoter à 90° · papier portrait** demande l’orientation portrait au pilote et tourne les pages paysage vers la droite pour ce tirage. Les pages déjà en portrait conservent leur orientation. Vérifiez l’échelle, la zone imprimable et les repères sur l’aperçu. Cliquez à nouveau pour désactiver le pivot. **Imprimante et papier…** permet de choisir l’orientation du papier.
+
 - **Taille réelle (100 %)** conserve les dimensions de la planche et sa position, avec centrage facultatif.
 - **Ajuster à la zone imprimable** centre et redimensionne la feuille entière. L’échelle calculée s’affiche avant l’envoi.
 - **Réduire si nécessaire** conserve la taille réelle tant que les cadres et repères tiennent. Si une réduction est nécessaire, CADRA centre la feuille réduite.

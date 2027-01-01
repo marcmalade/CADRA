@@ -14,6 +14,17 @@ namespace Cadra;
 public partial class MainWindow
 {
     private readonly HashSet<DevelopmentSection> _openDevSections = [DevelopmentSection.Light];
+    private bool _advancedDevelopment;
+    private static readonly Dictionary<DevelopmentSection, Parameter[]> EssentialSettings = new()
+    {
+        [DevelopmentSection.Light] = [Parameter.Exposure, Parameter.Contrast, Parameter.Highlights, Parameter.Shadows],
+        [DevelopmentSection.Color] = [Parameter.Temperature, Parameter.Tint, Parameter.Saturation],
+        [DevelopmentSection.Detail] = [Parameter.Sharpness, Parameter.Clarity, Parameter.LumaDenoise]
+    };
+    private static readonly DevelopmentSection[] SectionOrder =
+    [DevelopmentSection.Light, DevelopmentSection.Color, DevelopmentSection.Detail, DevelopmentSection.Effects,
+        DevelopmentSection.Film, DevelopmentSection.Lut, DevelopmentSection.Geometry, DevelopmentSection.Hsl,
+        DevelopmentSection.Mixer, DevelopmentSection.Mask];
     private (DevelopSettings Settings, DevelopmentSection? Section, LutSource? Lut)? _copiedDevelopment;
 
     private void BuildDevelopmentInspector()
@@ -32,20 +43,34 @@ public partial class MainWindow
             var editable = target.Scope != DevelopScope.Occurrence || cell is null || page is null || !Locked(page, cell);
             var recipe = Development.Resolve(_vm.Project, photo, page, cell, _draftTarget, _draft);
             if (!_inLab) Inspector.Children.Add(Label(photo.Name, true));
-            var choices = new List<(DevelopScope Scope, string Name)>();
-            if (cell is not null) choices.Add((DevelopScope.Occurrence, "Cette occurrence"));
-            choices.Add((DevelopScope.Source, "Source partagée"));
-            if (cell?.Region.Group is not null) choices.Add((DevelopScope.Group, "Groupe"));
-            choices.Add((DevelopScope.Document, "Document"));
-            var scope = new ComboBox { ItemsSource = choices.Select(c => c.Name), SelectedIndex = choices.FindIndex(c => c.Scope == target.Scope),
+            var choices = new List<(DevelopScope Scope, string Name, bool Version)>();
+            if (cell is not null) choices.Add((DevelopScope.Occurrence, "Cette occurrence", false));
+            else if (_inLab) choices.Add((DevelopScope.Source, "Nouvelle version · bibliothèque", true));
+            choices.Add((DevelopScope.Source, "Source partagée", false));
+            if (cell?.Region.Group is not null) choices.Add((DevelopScope.Group, "Groupe", false));
+            choices.Add((DevelopScope.Document, "Document", false));
+            var versionMode = _inLab && _photoEdition.HasValue;
+            var scope = new ComboBox { ItemsSource = choices.Select(c => c.Name),
+                SelectedIndex = choices.FindIndex(c => c.Scope == target.Scope && c.Version == versionMode),
                 Margin = new Thickness(0, 0, 0, 5), ToolTip = "Portée des modifications" };
             System.Windows.Automation.AutomationProperties.SetName(scope, "Portée des réglages");
             scope.SelectionChanged += (_, _) =>
             {
                 if (_buildingDev || scope.SelectedIndex < 0) return;
+                var choice = choices[scope.SelectedIndex];
                 Safely(CommitDraft);
-                _developScope = choices[scope.SelectedIndex].Scope;
+                if (TryAnchor(out var viewed, out _, out var occurrence))
+                {
+                    if (choice.Version && !_photoEdition.HasValue) _photoEdition = (viewed.Id, null);
+                    else if (!choice.Version && _photoEdition.HasValue)
+                    {
+                        if (occurrence is null) _labAnchor = new(DevelopScope.Source, viewed.Id);
+                        _photoEdition = null;
+                    }
+                }
+                _developScope = choice.Scope;
                 RefreshInspector();
+                RefreshLabPreview();
             };
             Inspector.Children.Add(scope);
             if (!editable) Inspector.Children.Add(Label("Occurrence verrouillée"));
@@ -93,7 +118,17 @@ public partial class MainWindow
                 return;
             }
 
-            foreach (var section in Enum.GetValues<DevelopmentSection>())
+            var advanced = new CheckBox { Content = "Réglages avancés", IsChecked = _advancedDevelopment, Margin = new Thickness(0, 3, 0, 10),
+                ToolTip = "Affiche aussi toutes les catégories et les réglages fins, sans changer la recette." };
+            advanced.Click += (_, _) =>
+            {
+                _advancedDevelopment = advanced.IsChecked == true;
+                Safely(CommitDraft);
+                RefreshInspector();
+            };
+            content.Children.Add(advanced);
+
+            foreach (var section in SectionOrder.Where(s => _advancedDevelopment || EssentialSettings.ContainsKey(s)))
             {
                 var expander = new Expander
                 {
@@ -106,7 +141,7 @@ public partial class MainWindow
                 {
                     if (expander.Content is not null) return;
                     var list = new StackPanel();
-                    if (section == DevelopmentSection.Light) list.Children.Add(DevButton("Courbes et niveaux…", "curves"));
+                    if (_advancedDevelopment && section == DevelopmentSection.Light) list.Children.Add(DevButton("Courbes et niveaux…", "curves"));
                     if (section == DevelopmentSection.Film) list.Children.Add(DevButton("Choisir un profil…", "films"));
                     if (section == DevelopmentSection.Lut)
                     {
@@ -131,7 +166,10 @@ public partial class MainWindow
                         };
                         list.Children.Add(mask);
                     }
-                    foreach (var spec in Parameters.All.Where(p => p.Section == section))
+                    var essential = EssentialSettings.GetValueOrDefault(section) ?? [];
+                    var specs = essential.Select(p => Parameters.ById[p]);
+                    if (_advancedDevelopment) specs = specs.Concat(Parameters.All.Where(p => p.Section == section && !essential.Contains(p.Id)));
+                    foreach (var spec in specs)
                         list.Children.Add(ParameterRow(spec, target, settings, recipe));
                     var reset = new Button { Content = "Réinitialiser la section", Margin = new Thickness(0, 4, 0, 5) };
                     reset.Click += (_, _) => Safely(() => SetDevelopment(s => s.Reset(section), SectionLabel(section) + " · réinitialisé"));
@@ -144,12 +182,15 @@ public partial class MainWindow
                 content.Children.Add(expander);
             }
 
-            var actions = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-            actions.Children.Add(DevButton("Copier…", "copyDev"));
-            actions.Children.Add(DevButton("Coller…", "pasteDev"));
-            actions.Children.Add(DevButton("Variantes…", "variants"));
-            actions.Children.Add(DevButton("Tout réinitialiser", "resetDev"));
-            content.Children.Add(actions);
+            if (_advancedDevelopment)
+            {
+                var actions = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+                actions.Children.Add(DevButton("Copier…", "copyDev"));
+                actions.Children.Add(DevButton("Coller…", "pasteDev"));
+                actions.Children.Add(DevButton("Variantes…", "variants"));
+                actions.Children.Add(DevButton("Tout réinitialiser", "resetDev"));
+                content.Children.Add(actions);
+            }
         }
         finally { _buildingDev = false; }
     }
@@ -393,13 +434,14 @@ public partial class MainWindow
         var project = _vm.Project;
         if ((copy.Section is null or DevelopmentSection.Lut) && copy.Lut is { } lut)
             project = project with { Luts = (project.Luts ?? ImmutableDictionary<string, LutSource>.Empty).SetItem(lut.Id, lut) };
-        foreach (var t in Targets(target, range.SelectedIndex).Distinct())
+        var targets = Targets(target, range.SelectedIndex).Distinct().ToArray();
+        foreach (var t in targets)
         {
             var prior = Development.Get(project, t) ?? DevelopState.New;
             var next = copy.Section is { } section ? MergeSection(prior.Settings, copy.Settings, section) : copy.Settings;
             project = Development.Set(project, t, prior.Change(next, "Réglages collés"));
         }
-        _vm.Change(project);
+        ChangePhotoEdits(project, targets);
         Notice("Réglages collés");
     }
 

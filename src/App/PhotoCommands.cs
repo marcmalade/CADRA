@@ -21,14 +21,16 @@ public partial class MainWindow
         if (!force && _displayed == source && !unused) return;
         _displayed = source;
         _selected.IntersectWith(source.Select(p => p.Id));
-        IEnumerable<Photo> photos = source.Where(p => (FavoritesOnly.IsChecked != true || p.Favorite) &&
+        var type = PhotoTypeChoice.SelectedIndex;
+        IEnumerable<Photo> photos = source.Where(p => (type == 0 || type < 0 || (type == 2) == (p.Cutout is not null)) &&
+            (FavoritesOnly.IsChecked != true || p.Favorite) &&
             (filter.Length == 0 || new[] { p.Name, p.Camera, p.Lens }.Any(x => x?.Contains(filter, StringComparison.CurrentCultureIgnoreCase) == true)));
         photos = SortChoice.SelectedIndex switch
         {
             1 => photos.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase),
             2 => photos.OrderBy(p => p.Captured ?? "~", StringComparer.Ordinal),
             3 => photos.OrderByDescending(p => (long)p.Width * p.Height),
-            4 => photos.Where(p => !_vm.Project.Pages.Any(pg => pg.Placements.Values.Any(pl => pl.PhotoId == p.Id))),
+            4 => Pagination.Unplaced(_vm.Project, photos),
             _ => photos
         };
         var items = photos.Select(p => new PhotoItem(p)).ToArray();
@@ -44,7 +46,7 @@ public partial class MainWindow
 
     private void PhotoFilterChanged(object sender, RoutedEventArgs e)
     {
-        if (Film is null || PhotoWall is null || Filter is null || SortChoice is null || FavoritesOnly is null || _sync) return;
+        if (Film is null || PhotoWall is null || Filter is null || SortChoice is null || PhotoTypeChoice is null || FavoritesOnly is null || _sync) return;
         RefreshPhotos(true);
         RefreshInspector();
     }
@@ -67,7 +69,8 @@ public partial class MainWindow
     {
         if (sender is not Image image || image.DataContext is not PhotoItem item) return;
         var photo = item.Photo;
-        var key = (photo.Path, photo.Orientation, photo.Turns);
+        var recipe = photo.Cutout is not null || photo.Development is not null ? Development.Resolve(_vm.Project, photo) : null;
+        var key = (photo.Path, photo.Orientation, photo.Turns, photo.Cutout, recipe?.Key ?? "");
         if (_thumbnails.TryGetValue(key, out var saved)) { image.Source = saved; return; }
         await _thumbnailJobs.WaitAsync();
         try
@@ -76,7 +79,7 @@ public partial class MainWindow
             {
                 saved = await Task.Run(() =>
                 {
-                    try { return Imaging.Thumbnail(photo); }
+                    try { return Imaging.Thumbnail(photo, recipe); }
                     catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
                 });
                 if (_thumbnails.Count >= 1000) _thumbnails.Remove(_thumbnails.Keys.First());
@@ -131,6 +134,19 @@ public partial class MainWindow
     }
 
     private Photo[] SelectedPhotos() => _vm.Project.Photos.Where(p => _selected.Contains(p.Id)).ToArray();
+
+    private void SelectNewLibraryEntries(IEnumerable<Guid> ids)
+    {
+        var sync = _sync;
+        _sync = true;
+        Filter.Clear();
+        FavoritesOnly.IsChecked = false;
+        PhotoTypeChoice.SelectedIndex = 0;
+        SortChoice.SelectedIndex = 0;
+        _sync = sync;
+        _selected.Clear();
+        _selected.UnionWith(ids);
+    }
 
     private void EditPhotos(Func<Photo, Photo> edit)
     {

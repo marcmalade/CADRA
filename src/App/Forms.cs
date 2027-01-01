@@ -96,3 +96,25 @@ internal sealed record NumberField(TextBox Box, string Label)
         return (int)value;
     }
 }
+
+internal sealed class FormEdits
+{
+    private readonly HashSet<Control> _changed = [];
+    public bool Any => _changed.Count > 0;
+    public bool Has(Control control) => _changed.Contains(control);
+
+    public FormEdits(IEnumerable<Control> controls)
+    {
+        foreach (var control in controls)
+            switch (control)
+            {
+                case TextBox box: box.TextChanged += (_, _) => _changed.Add(control); break;
+                case ComboBox choice: choice.SelectionChanged += (_, _) => _changed.Add(control); break;
+                case CheckBox flag: flag.Click += (_, _) => _changed.Add(control); break;
+            }
+    }
+
+    public double? Value(NumberField field, double min = 0, double max = 2000) => Has(field.Box) ? field.Value(min, max) : null;
+    public string? Text(TextBox field) => Has(field) ? field.Text.Trim() : null;
+    public bool? Flag(CheckBox field) => Has(field) ? field.IsChecked : null;
+}

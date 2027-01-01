@@ -6,15 +6,17 @@ using SkiaSharp;
 namespace Cadra;
 
 public sealed record ViewOptions(bool Guides = true, bool Grid = false, bool Rulers = true, bool Printable = true,
-    bool Snap = true, bool Clean = false, double GridStep = 5, bool MultiPage = false);
+    bool Snap = true, bool Clean = false, double GridStep = 5, bool MultiPage = false,
+    bool EdgeSnap = true, bool AxisSnap = true, double MagnetReach = 9);
 
-public static class PageRenderer
+public static partial class PageRenderer
 {
     private static SKRect Rect(Box b) => new((float)b.X, (float)b.Y, (float)b.Right, (float)b.Bottom);
 
     public static void Draw(SKCanvas canvas, Page page, IReadOnlyDictionary<Guid, Photo> photos,
         Func<Photo, int, ResolvedDevelopment?, SKBitmap?> load, double pixelsPerMm, ViewOptions? view = null,
-        IReadOnlySet<Guid>? selection = null, Func<Cell, Photo, ResolvedDevelopment?>? develop = null)
+        IReadOnlySet<Guid>? selection = null, Func<Cell, Photo, ResolvedDevelopment?>? develop = null,
+        IReadOnlyDictionary<Guid, Box>? preview = null, bool pdf = false)
     {
         var paper = page.Paper.Bounds;
         using var paint = new SKPaint { IsAntialias = true };
@@ -32,7 +34,7 @@ public static class PageRenderer
             for (var y = view.GridStep; y < paper.H; y += view.GridStep)
                 canvas.DrawLine(0, (float)y, (float)paper.W, (float)y, paint);
         }
-        var cells = Geometry.Cells(page);
+        var cells = LayerOrder(page).Select(c => preview?.TryGetValue(c.Id, out var b) == true ? c with { Bounds = b } : c).ToArray();
         foreach (var cell in cells)
         {
             var s = cell.Style;
@@ -40,64 +42,97 @@ public static class PageRenderer
             using var inner = PathFor(cell.Inner, s);
             var placement = page.Placements.GetValueOrDefault(cell.Id);
             var id = placement?.PhotoId;
-            if (id.HasValue || s.Shape is not (Shape.Rectangle or Shape.Free) || s.Border > 0 || s.Background != "#FFFFFF")
+            var photo = id is { } key ? photos.GetValueOrDefault(key) : null;
+            var layer = EffectiveLayer(placement, photo);
+            if (layer is { Opacity: 0 }) continue;
+            var recipe = photo is null ? null : develop?.Invoke(cell, photo);
+            var rotation = layer?.Rotation ?? 0;
+            var feather = layer is { Edge: not LayerEdge.Sharp, EdgeWidth: > 0 };
+            var isolate = feather || layer is { Opacity: < 1 } or { Blend: not LayerBlend.Normal };
+            canvas.Save();
+            if (rotation != 0) canvas.RotateDegrees((float)rotation, (float)cell.Bounds.CenterX, (float)cell.Bounds.CenterY);
+            using var contour = feather ? VisiblePath(cell, placement, photo, recipe, includeRotation: false) : null;
+            if (pdf && contour is not null)
+                DrawPdfLayer(canvas, cell, contour, layer!, pixelsPerMm, DrawContent);
+            else
             {
-                paint.Color = SKColor.Parse(s.Background);
-                canvas.DrawPath(outer, paint);
+                using var composite = isolate ? CompositePaint(layer!) : null;
+                if (composite is not null) canvas.SaveLayer(Rect(cell.Bounds), composite);
+                DrawContent(canvas);
+                if (contour is not null) Dissolve(canvas, contour, layer!, cell.Id);
+                if (composite is not null) canvas.Restore();
             }
+            canvas.Restore();
 
-            if (id is { } key && photos.TryGetValue(key, out var photo))
+            void DrawContent(SKCanvas target)
             {
-                var recipe = develop?.Invoke(cell, photo);
-                var layout = FitPhoto(photo, placement!, cell.Inner, recipe);
-                var maxEdge = Math.Max(layout.Width / layout.Crop.W, layout.Height / layout.Crop.H) * pixelsPerMm;
-                var desired = (int)Math.Clamp(Math.Ceiling(maxEdge), 128, 12000);
-                var bitmap = load(photo, desired, recipe);
-                if (bitmap is not null) DrawPhoto(canvas, bitmap, placement!, cell.Inner, inner, layout);
-                else if (view is { Clean: false }) Guide(canvas, cell.Inner, paint, SKColors.DarkGray, pixelsPerMm);
-            }
-
-            if (s.Border > 0)
-            {
-                paint.Style = SKPaintStyle.Stroke;
-                paint.StrokeWidth = (float)(2 * s.Border);
-                paint.Color = SKColor.Parse(s.Stroke);
-                canvas.Save();
-                canvas.ClipPath(outer, antialias: true);
-                canvas.DrawPath(outer, paint);
-                canvas.Restore();
-                paint.Style = SKPaintStyle.Fill;
-            }
-
-            if (s.Caption.Length > 0)
-            {
-                canvas.Save();
-                canvas.ClipPath(outer, antialias: true);
-                using var font = new SKFont(SKTypeface.Default, (float)Math.Clamp(cell.Outer.W / 25, 1.8, 3));
-                var color = SKColor.Parse(s.Background);
-                paint.Color = color.Red + color.Green + color.Blue > 360 ? SKColors.Black : SKColors.White;
-                canvas.DrawText(s.Caption, (float)cell.Outer.CenterX,
-                    (float)(cell.Outer.Bottom - Math.Max(1.5, s.Padding / 2)), SKTextAlign.Center, font, paint);
-                canvas.Restore();
-            }
-
-            if (view is { Clean: false })
-            {
-                if (view.Guides && id is null) Guide(canvas, cell.Outer, paint, new SKColor(165, 165, 165), pixelsPerMm);
-                if (selection?.Contains(cell.Id) == true)
+                if (layer?.Backdrop == true || layer is null &&
+                    (id.HasValue || s.Shape is not (Shape.Rectangle or Shape.Free) || s.Border > 0 || s.Background != "#FFFFFF"))
                 {
-                    Guide(canvas, cell.Bounds, paint, new SKColor(12, 12, 12), pixelsPerMm, 3.2f);
-                    Guide(canvas, cell.Bounds, paint, SKColors.White, pixelsPerMm, 1.25f);
-                    paint.Color = SKColors.Black;
-                    var handle = 3 / pixelsPerMm;
-                    canvas.DrawRect(Rect(new(cell.Bounds.Right - handle, cell.Bounds.Bottom - handle, 2 * handle, 2 * handle)), paint);
+                    paint.Color = SKColor.Parse(s.Background);
+                    target.DrawPath(outer, paint);
+                }
+
+                if (photo is not null)
+                {
+                    var layout = FitPhoto(photo, placement!, cell.Inner, recipe);
+                    var maxEdge = Math.Max(layout.Width / layout.Crop.W, layout.Height / layout.Crop.H) * pixelsPerMm;
+                    var desired = (int)Math.Clamp(Math.Ceiling(maxEdge), 128, 12000);
+                    var bitmap = load(photo, desired, recipe);
+                    if (bitmap is not null) DrawPhoto(target, bitmap, placement!, cell.Inner, inner, layout);
+                    else if (view is { Clean: false }) Guide(target, cell.Inner, paint, SKColors.DarkGray, pixelsPerMm);
+                }
+
+                if (s.Border > 0 && layer?.Backdrop != false)
+                {
+                    paint.Style = SKPaintStyle.Stroke;
+                    paint.StrokeWidth = (float)(2 * s.Border);
+                    paint.Color = SKColor.Parse(s.Stroke);
+                    target.Save();
+                    target.ClipPath(outer, antialias: true);
+                    target.DrawPath(outer, paint);
+                    target.Restore();
+                    paint.Style = SKPaintStyle.Fill;
+                }
+
+                if (s.Caption.Length > 0 && layer?.Backdrop != false)
+                {
+                    target.Save();
+                    target.ClipPath(outer, antialias: true);
+                    using var font = new SKFont(SKTypeface.Default, (float)Math.Clamp(cell.Outer.W / 25, 1.8, 3));
+                    var color = SKColor.Parse(s.Background);
+                    paint.Color = color.Red + color.Green + color.Blue > 360 ? SKColors.Black : SKColors.White;
+                    target.DrawText(s.Caption, (float)cell.Outer.CenterX,
+                        (float)(cell.Outer.Bottom - Math.Max(1.5, s.Padding / 2)), SKTextAlign.Center, font, paint);
+                    target.Restore();
                 }
             }
         }
 
-        DrawCuts(canvas, page, cells, paint);
+        if (page.Cuts != Cuts.None)
+        {
+            var protectedBounds = cells.Select(c =>
+            {
+                var p = page.Placements.GetValueOrDefault(c.Id);
+                if (p?.Layer is not { Rotation: not 0, Opacity: > 0 }) return default;
+                var photo = p.PhotoId is { } id ? photos.GetValueOrDefault(id) : null;
+                return ContentBounds(c, p, photo, photo is null ? null : develop?.Invoke(c, photo));
+            }).Where(b => b.Valid).ToArray();
+            DrawCuts(canvas, page, cells, paint, protectedBounds);
+        }
         if (view is { Clean: false })
         {
+            foreach (var cell in cells)
+            {
+                if (view.Guides && page.Placements.GetValueOrDefault(cell.Id)?.PhotoId is null)
+                    Guide(canvas, cell.Outer, paint, new SKColor(165, 165, 165), pixelsPerMm);
+                if (selection?.Contains(cell.Id) != true) continue;
+                Guide(canvas, cell.Bounds, paint, new SKColor(12, 12, 12), pixelsPerMm, 3.2f);
+                Guide(canvas, cell.Bounds, paint, SKColors.White, pixelsPerMm, 1.25f);
+                paint.Color = SKColors.White;
+                var handle = 2.8 / pixelsPerMm;
+                canvas.DrawRect(Rect(new(cell.Bounds.Right - handle, cell.Bounds.Bottom - handle, 2 * handle, 2 * handle)), paint);
+            }
             if (view.Guides)
             {
                 Guide(canvas, page.Content, paint, new SKColor(95, 95, 95), pixelsPerMm);
@@ -121,7 +156,7 @@ public static class PageRenderer
     public static PhotoLayout FitPhoto(Photo photo, Placement placement, Box area, ResolvedDevelopment? recipe)
     {
         var angle = placement.Degrees + 90d * photo.Turns;
-        var (physicalW, physicalH) = DevelopEngine.PhotoDimensions(photo.Width, photo.Height, recipe);
+        var (physicalW, physicalH) = DevelopEngine.PhotoDimensions(photo.CutoutWidth, photo.CutoutHeight, recipe);
         var aspect = photo.Turns % 2 == 0 ? physicalW / physicalH : physicalH / physicalW;
         if (placement.AutoRotate && (aspect >= 1) != (area.Aspect >= 1)) angle += 90;
         var radians = angle * Math.PI / 180;
@@ -142,7 +177,19 @@ public static class PageRenderer
 
     private static void DrawPhoto(SKCanvas canvas, SKBitmap bitmap, Placement placement, Box area, SKPath clip, PhotoLayout layout)
     {
-        var (width, height, angle, crop, _) = layout;
+        canvas.Save();
+        canvas.ClipPath(clip, antialias: true);
+        canvas.Concat(PhotoTransform(area, placement, layout));
+        using var image = SKImage.FromBitmap(bitmap);
+        canvas.DrawImage(image, Rect(layout.Crop.In(new Box(0, 0, bitmap.Width, bitmap.Height))),
+            Rect(new(-layout.Width / 2, -layout.Height / 2, layout.Width, layout.Height)),
+            new SKSamplingOptions(SKCubicResampler.Mitchell));
+        canvas.Restore();
+    }
+
+    private static SKMatrix PhotoTransform(Box area, Placement placement, PhotoLayout layout)
+    {
+        var (width, height, angle, _, _) = layout;
         var radians = angle * Math.PI / 180;
         var sin = Math.Abs(Math.Sin(radians));
         var cos = Math.Abs(Math.Cos(radians));
@@ -153,17 +200,10 @@ public static class PageRenderer
         var anchorY = placement.Anchor is Anchor.TopLeft or Anchor.Top or Anchor.TopRight ? -1 :
             placement.Anchor is Anchor.BottomLeft or Anchor.Bottom or Anchor.BottomRight ? 1 : 0;
 
-        canvas.Save();
-        canvas.ClipPath(clip, antialias: true);
-        canvas.Translate((float)(area.CenterX + placement.OffsetX + spaceX * anchorX),
+        var translate = SKMatrix.CreateTranslation((float)(area.CenterX + placement.OffsetX + spaceX * anchorX),
             (float)(area.CenterY + placement.OffsetY + spaceY * anchorY));
-        canvas.RotateDegrees((float)angle);
-        if (placement.Flip) canvas.Scale(-1, 1);
-        using var image = SKImage.FromBitmap(bitmap);
-        canvas.DrawImage(image, Rect(crop.In(new Box(0, 0, bitmap.Width, bitmap.Height))),
-            Rect(new(-width / 2, -height / 2, width, height)),
-            new SKSamplingOptions(SKCubicResampler.Mitchell));
-        canvas.Restore();
+        var rotate = SKMatrix.CreateRotationDegrees((float)angle);
+        return placement.Flip ? translate.PreConcat(rotate).PreConcat(SKMatrix.CreateScale(-1, 1)) : translate.PreConcat(rotate);
     }
 
     private static SKPath PathFor(Box box, Frame style)
@@ -195,14 +235,14 @@ public static class PageRenderer
         p.Style = SKPaintStyle.Fill;
     }
 
-    private static void DrawCuts(SKCanvas canvas, Page page, IEnumerable<Cell> cells, SKPaint p)
+    private static void DrawCuts(SKCanvas canvas, Page page, IEnumerable<Cell> cells, SKPaint p, IReadOnlyList<Box> protectedBounds)
     {
         if (page.Cuts == Cuts.None) return;
         p.Color = SKColors.Black;
         p.StrokeWidth = .17f;
         using var dash = page.Cuts == Cuts.Scissors ? SKPathEffect.CreateDash([1.5f, .8f], 0) : null;
         p.PathEffect = dash;
-        foreach (var line in CutSegments(page, cells))
+        foreach (var line in CutSegments(page, cells, protectedBounds))
             canvas.DrawLine((float)line.X1, (float)line.Y1, (float)line.X2, (float)line.Y2, p);
         p.PathEffect = null;
     }
@@ -213,7 +253,7 @@ public static class PageRenderer
             Math.Abs(X2 - X1) + .17, Math.Abs(Y2 - Y1) + .17);
     }
 
-    public static IReadOnlyList<CutLine> CutSegments(Page page, IEnumerable<Cell> cells)
+    public static IReadOnlyList<CutLine> CutSegments(Page page, IEnumerable<Cell> cells, IReadOnlyList<Box>? protectedBounds = null)
     {
         List<CutLine> lines = [];
         if (page.Cuts == Cuts.None) return lines;
@@ -223,7 +263,7 @@ public static class PageRenderer
             // A mark must not cross any photo or frame.
             var mark = new Box(Math.Min(x1, x2) - .02, Math.Min(y1, y2) - .02,
                 Math.Abs(x2 - x1) + .04, Math.Abs(y2 - y1) + .04);
-            if (!boxes.Any(mark.Overlaps)) lines.Add(new(x1, y1, x2, y2));
+            if (!boxes.Any(mark.Overlaps) && protectedBounds?.Any(mark.Overlaps) != true) lines.Add(new(x1, y1, x2, y2));
         }
         if (page.Cuts == Cuts.Cutter)
         {
@@ -293,7 +333,8 @@ public static class PageRenderer
 
     // Keep only the last decoded source in memory. The canvas may be a raster or a PDF page.
     public static void DrawOutput(SKCanvas canvas, Page page, IReadOnlyDictionary<Guid, Photo> photos,
-        double pixelsPerMm, Project? project, CancellationToken cancel = default, int maxSourceEdge = 12000, bool skipMissing = false)
+        double pixelsPerMm, Project? project, CancellationToken cancel = default, int maxSourceEdge = 12000,
+        bool skipMissing = false, bool pdf = false)
     {
         SKBitmap? bitmap = null;
         (Guid Id, string Key, int Edge) cached = default;
@@ -303,10 +344,7 @@ public static class PageRenderer
             Draw(canvas, page, photos, (photo, desired, recipe) =>
             {
                 cancel.ThrowIfCancellationRequested();
-                var edge = Math.Min(Math.Max(photo.Width, photo.Height), desired);
-                // The linear development buffers scale with decoded pixel count.
-                var maxEdge = (int)Math.Sqrt(16_000_000d * Math.Max(photo.Width, photo.Height) / Math.Min(photo.Width, photo.Height));
-                edge = Math.Min(edge, Math.Min(maxEdge, maxSourceEdge));
+                var edge = Math.Min(desired, maxSourceEdge);
                 var key = (photo.Id, recipe?.Key ?? "", edge);
                 if (key == cached) return bitmap;
                 if (!File.Exists(photo.Path))
@@ -318,7 +356,7 @@ public static class PageRenderer
                 bitmap = null;
                 cached = key;
                 return bitmap = DevelopEngine.Render(photo, edge, recipe, cancel);
-            }, pixelsPerMm, develop: project is null ? null : (cell, photo) => Development.Resolve(project, photo, page, cell));
+            }, pixelsPerMm, develop: project is null ? null : (cell, photo) => Development.Resolve(project, photo, page, cell), pdf: pdf);
         }
         finally { bitmap?.Dispose(); }
     }

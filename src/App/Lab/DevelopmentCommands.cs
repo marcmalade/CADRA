@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Cadra.Core;
 using Cadra.Lab;
+using SkiaSharp;
 using Page = Cadra.Core.Page;
 using Geometry = Cadra.Core.Geometry;
 using Grid = System.Windows.Controls.Grid;
@@ -23,6 +24,7 @@ public partial class MainWindow
     private bool _compareSwapped;
     private DevelopTarget? _labAnchor;
     private DevelopScope _developScope;
+    private (Guid Origin, Guid? Version)? _photoEdition;
     private DevelopSettings? _draft;
     private DevelopTarget? _draftTarget;
     private string _draftLabel = "";
@@ -32,7 +34,7 @@ public partial class MainWindow
     private readonly Dictionary<(Guid Page, Guid Cell, Guid Photo), ResolvedDevelopment> _resolvedCells = [];
     private CancellationTokenSource? _previewCancel;
     private (string Path, int Orientation, LinearImage Input)? _previewSource;
-    private (string Path, int Turns, string Key, string? Proof, DevelopSettings? Compared)? _lastPreview;
+    private (string Path, int Orientation, double Angle, PhotoCutout? Cutout, string Key, string? Proof, DevelopSettings? Compared)? _lastPreview;
     private DevelopSettings? _compareVariant;
     private BitmapSource? _originalPixels, _comparisonPixels;
     private ImageAnalysis? _lastAnalysis;
@@ -61,6 +63,14 @@ public partial class MainWindow
     private void OpenDevelopment(bool enlarged, Guid? source = null)
     {
         CommitDraft();
+        if (enlarged && _inLab && source is null && TryAnchor(out _, out _, out _))
+        {
+            _panel = "Dev";
+            if (!_prefs.Inspector) SetInspector(true);
+            Refresh();
+            return;
+        }
+        var wasInLab = _inLab;
         var page = _vm.Page;
         var chosen = !_showPhotos && source is null ? Selection().FirstOrDefault(c =>
             page.Placements.GetValueOrDefault(c.Id)?.PhotoId.HasValue == true) : null;
@@ -78,6 +88,8 @@ public partial class MainWindow
             return;
         }
         _developScope = _labAnchor?.Scope ?? DevelopScope.Source;
+        if (!wasInLab || source.HasValue)
+            _photoEdition = enlarged && _labAnchor is { Scope: DevelopScope.Source } anchor ? (anchor.PhotoId, null) : null;
         _compareVariant = null;
         _panel = "Dev";
         _inLab = enlarged || _inLab;
@@ -91,7 +103,13 @@ public partial class MainWindow
         page = null;
         cell = null;
         photo = null!;
-        if (_labAnchor is not { } a || !_vm.Photos.TryGetValue(a.PhotoId, out var found)) return false;
+        if (_labAnchor is not { } a) return false;
+        if (_inLab && _photoEdition is { Version: { } id } && _vm.Photos.TryGetValue(id, out var version))
+        {
+            photo = version;
+            return true;
+        }
+        if (!_vm.Photos.TryGetValue(a.PhotoId, out var found)) return false;
         photo = found;
         if (a.PageId != Guid.Empty)
         {
@@ -127,7 +145,7 @@ public partial class MainWindow
         var state = CurrentState(target);
         var next = state.Change(edit(state.Settings), label);
         if (ReferenceEquals(next, state)) return;
-        _vm.Change(Development.Set(_vm.Project, target, next));
+        ChangePhotoEdits(Development.Set(_vm.Project, target, next));
         Notice(label);
     }
 
@@ -159,7 +177,7 @@ public partial class MainWindow
         _resolvedCells.Clear();
         var state = CurrentState(target);
         var next = state.Change(settings, _draftLabel);
-        if (!ReferenceEquals(state, next)) _vm.Change(Development.Set(_vm.Project, target, next));
+        if (!ReferenceEquals(state, next)) ChangePhotoEdits(Development.Set(_vm.Project, target, next));
     }
 
     private async Task<bool> LabAction(string action)
@@ -218,11 +236,15 @@ public partial class MainWindow
             LabOriginal.Source = LabResult.Source = null;
             return;
         }
+        LabTitle.Text = photo.Name;
         var recipe = Development.Resolve(_vm.Project, photo, page, cell, _draftTarget, _draft);
         var profile = _proofProfile;
         var display = _displayProfile;
         var compare = _compareVariant;
-        var signature = (photo.Path, photo.Turns, recipe.Key, profile, compare);
+        var angle = _developScope == DevelopScope.Occurrence && page is not null && cell is not null &&
+            page.Placements.GetValueOrDefault(cell.Id) is { } placement
+            ? PageRenderer.FitPhoto(photo, placement, cell.Inner, recipe).Angle : 90d * photo.Turns;
+        var signature = (photo.Path, photo.Orientation, angle, photo.Cutout, recipe.Key, profile, compare);
         if (_lastPreview == signature) return;
         _previewCancel?.Cancel();
         using var control = new CancellationTokenSource();
@@ -232,7 +254,6 @@ public partial class MainWindow
         var beforeRecipe = compare is null ? Development.Identity :
             Development.Resolve(_vm.Project, photo, page, cell, Target(), compare);
         LabEmpty.Visibility = Visibility.Collapsed;
-        LabTitle.Text = photo.Name;
         LabStatus.Text = "Rendu…";
         try
         {
@@ -241,12 +262,12 @@ public partial class MainWindow
                 var input = cached is { } c && c.Path == photo.Path && c.Orientation == photo.Orientation ? c.Input :
                     LinearCodec.Decode(photo, 1440, cancel);
                 var result = DevelopEngine.Apply(input, recipe, cancel);
-                using var original = LinearCodec.Encode(input, cancel);
-                using var variant = compare is null ? null : DevelopEngine.Encode(DevelopEngine.Apply(input, beforeRecipe, cancel), beforeRecipe, cancel);
-                using var after = DevelopEngine.Encode(result, recipe, cancel);
-                var unchanged = LabBitmap(original, photo.Turns);
-                var old = variant is null ? unchanged : LabBitmap(variant, photo.Turns);
-                var adjusted = LabBitmap(after, photo.Turns);
+                using var original = DevelopEngine.EncodePhoto(input, Development.Identity, photo.Cutout, cancel);
+                using var variant = compare is null ? null : DevelopEngine.EncodePhoto(DevelopEngine.Apply(input, beforeRecipe, cancel), beforeRecipe, photo.Cutout, cancel);
+                using var after = DevelopEngine.EncodePhoto(result, recipe, photo.Cutout, cancel);
+                var unchanged = UncroppedRotationPreview(original, angle);
+                var old = variant is null ? unchanged : UncroppedRotationPreview(variant, angle);
+                var adjusted = UncroppedRotationPreview(after, angle);
                 string? proofError = null;
                 if (profile is not null)
                 {
@@ -270,8 +291,11 @@ public partial class MainWindow
             LabResult.Source = rendered.adjusted;
             _lastAnalysis = rendered.stats;
             if (_histogram is not null) _histogram.Set(rendered.stats);
+            var (sin, cos) = Math.SinCos(angle * Math.PI / 180);
+            var width = Math.Abs(photo.CutoutWidth * cos) + Math.Abs(photo.CutoutHeight * sin);
+            var height = Math.Abs(photo.CutoutWidth * sin) + Math.Abs(photo.CutoutHeight * cos);
             LabStatus.Text = rendered.proofError is { } error ? "Épreuve ICC · " + error :
-                $"{photo.Width} × {photo.Height} px · noirs {rendered.stats.ClippedBlack:P1} · blancs {rendered.stats.ClippedWhite:P1}" +
+                $"{width:0} × {height:0} px · noirs {rendered.stats.ClippedBlack:P1} · blancs {rendered.stats.ClippedWhite:P1}" +
                 (profile is null ? "" : " · épreuve ICC");
             CompareChanged(this, new RoutedEventArgs());
         }
@@ -293,6 +317,23 @@ public partial class MainWindow
         var rotated = new TransformedBitmap(source, new RotateTransform(turns * 90));
         rotated.Freeze();
         return rotated;
+    }
+
+    public static BitmapSource UncroppedRotationPreview(SKBitmap bitmap, double degrees)
+    {
+        var quarter = (int)Math.Round(degrees / 90);
+        if (Math.Abs(degrees - 90d * quarter) < 1e-6) return LabBitmap(bitmap, (quarter % 4 + 4) % 4);
+        var (sin, cos) = Math.SinCos(degrees * Math.PI / 180);
+        var w = (int)Math.Ceiling(Math.Abs(bitmap.Width * cos) + Math.Abs(bitmap.Height * sin));
+        var h = (int)Math.Ceiling(Math.Abs(bitmap.Width * sin) + Math.Abs(bitmap.Height * cos));
+        using var result = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(result);
+        using var image = SKImage.FromBitmap(bitmap);
+        canvas.Clear(SKColors.Transparent);
+        canvas.Translate(w / 2f, h / 2f);
+        canvas.RotateDegrees((float)degrees);
+        canvas.DrawImage(image, -bitmap.Width / 2f, -bitmap.Height / 2f, new SKSamplingOptions(SKFilterMode.Linear));
+        return Imaging.Wpf(result);
     }
 
     private void SetCompareMode(int mode)
@@ -422,7 +463,7 @@ public partial class MainWindow
             Notice("Choisissez Source ou Occurrence pour analyser chaque photo individuellement");
             return;
         }
-        _vm.Change(await AutoProject(_vm.Project, mode, balanceWhite, targets));
+        ChangePhotoEdits(await AutoProject(_vm.Project, mode, balanceWhite, targets), targets);
         Notice($"AUTO {mode.ToString().ToUpperInvariant()} · {targets.Length} réglage(s) appliqué(s)");
     }
 
@@ -466,5 +507,61 @@ public partial class MainWindow
         {
             SetDevelopment(s => profile.Apply(s).Set(Parameter.FilmAmount, intensity.Value(0, 100)), profile.Name);
         }
+    }
+
+    private void ChangePhotoEdits(Project edited, IEnumerable<DevelopTarget>? targets = null)
+    {
+        if (_inLab && _developScope == DevelopScope.Source && _photoEdition is { } edition)
+        {
+            var existingVersion = edition.Version is { } versionId && _vm.Photos.ContainsKey(versionId);
+            var ids = targets?.Where(t => t.Scope == DevelopScope.Source).Select(t => t.PhotoId).Distinct().ToArray()
+                ?? (existingVersion ? [] : [edition.Origin]);
+            var added = new List<Guid>();
+            Guid? currentVersion = null;
+            foreach (var id in ids)
+            {
+                if (existingVersion && id == edition.Version) continue;
+                edited = PhotoVersions.AppendEdit(_vm.Project, edited, id, out var version);
+                if (version is null) continue;
+                added.Add(version.Id);
+                if (!existingVersion && id == edition.Origin) currentVersion = version.Id;
+            }
+            if (added.Count > 0)
+            {
+                ProjectStore.Check(edited);
+                if (currentVersion.HasValue) _photoEdition = (edition.Origin, currentVersion);
+                SelectNewLibraryEntries(added);
+            }
+        }
+        _vm.Change(edited);
+    }
+
+    private void QuarterTurn(int direction)
+    {
+        if (!_inLab)
+        {
+            EditPhotos(p => p.Turn(direction));
+            return;
+        }
+        if (!TryAnchor(out var photo, out var page, out var cell)) return;
+        if (_developScope == DevelopScope.Occurrence && page is not null && cell is not null)
+        {
+            if (Locked(page, cell)) throw new InvalidOperationException("Cette occurrence est verrouillée.");
+            var placement = page.Placements[cell.Id];
+            if (placement.AutoRotate)
+            {
+                var layout = PageRenderer.FitPhoto(photo, placement, cell.Inner, ResolveCell(page, cell, photo));
+                placement = placement with { Degrees = layout.Angle - 90 * photo.Turns };
+            }
+            var pages = _vm.Project.Pages;
+            var changed = page with { Placements = page.Placements.SetItem(cell.Id, placement.Turn(direction)), Edited = true };
+            _vm.Change(_vm.Project with { Pages = pages.SetItem(pages.IndexOf(page), changed) });
+        }
+        else
+        {
+            var entries = _vm.Project.Photos;
+            ChangePhotoEdits(_vm.Project with { Photos = entries.SetItem(entries.IndexOf(photo), photo.Turn(direction)) });
+        }
+        Notice(direction < 0 ? "Image tournée de −90°" : "Image tournée de +90°");
     }
 }

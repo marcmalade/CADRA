@@ -16,6 +16,7 @@ public partial class MainWindow
     private void PrintSetup()
     {
         if (_printing is not { } setup) return;
+        var paper = setup.RotateLandscape ? PortraitPaper(_vm.Page.Paper) : _vm.Page.Paper;
         using var server = new LocalPrintServer();
         using var queues = server.GetPrintQueues([EnumeratedPrintQueueTypes.Local, EnumeratedPrintQueueTypes.Connections]);
         var available = queues.Select(q =>
@@ -26,7 +27,7 @@ public partial class MainWindow
         var queueNames = new[] { "Aperçu sans imprimante" }.Concat(available).ToArray();
         var queue = form.Choice("Imprimante", queueNames, available.Contains(setup.Queue) ? setup.Queue! : queueNames[0]);
         var sizes = form.Choice<DriverChoice<PageMediaSize?>?>("Papier du pilote", [], null);
-        var orientation = form.Choice<DriverChoice<PageOrientation?>?>("Orientation", [], null);
+        var orientation = form.Choice<DriverChoice<PageOrientation?>?>("Orientation du papier", [], null);
         var medium = form.Choice<DriverChoice<PageMediaType?>?>("Type de support", [], null);
         var quality = form.Choice<DriverChoice<OutputQuality?>?>("Qualité du pilote", [], null);
         var color = form.Choice<DriverChoice<OutputColor?>?>("Couleur", [], null);
@@ -77,7 +78,6 @@ public partial class MainWindow
         if (!form.Show()) return;
 
         PageExport.Range(range.Text, _vm.Project.Pages.Length);
-        var paper = _vm.Page.Paper;
         var name = queue.SelectedIndex > 0 ? (string)queue.SelectedItem : null;
         var media = PrintMedia.Reference(paper);
         PrintTicket? validated = null;
@@ -96,7 +96,7 @@ public partial class MainWindow
             media = media with { Margins = new(left.Value(0, 100), top.Value(0, 100), right.Value(0, 100), bottom.Value(0, 100)) };
         if (!media.Printable.Valid) throw new InvalidOperationException("Les marges de référence ne laissent aucune surface imprimable.");
         _printing = new(name, validated, media, range.Text, (PrintSize)scaling.SelectedIndex, center.IsChecked == true,
-            dpi.Int(72, 600), marks.IsChecked == true, proof.IsChecked == true);
+            dpi.Int(72, 600), marks.IsChecked == true, proof.IsChecked == true, setup.RotateLandscape && IsPortraitPrint(media, validated));
         if (save.IsChecked == true)
         {
             _prefs = _prefs with { DefaultPrinter = name };
@@ -128,7 +128,7 @@ public partial class MainWindow
                 return;
             }
             using var active = server.GetPrintQueue((string)queue.SelectedItem);
-            if (!keepTicket || ticket is null) ticket = PrinterGeometry.ForPaper(active, _vm.Page.Paper);
+            if (!keepTicket || ticket is null) ticket = PrinterGeometry.ForPaper(active, paper);
             var caps = active.GetPrintCapabilities(ticket);
             maxCopies = Math.Clamp(caps.MaxCopyCount ?? 1, 1, 999);
             copies.Box.IsEnabled = maxCopies > 1;
@@ -161,7 +161,7 @@ public partial class MainWindow
                 Duplexing.OneSided => "Recto seul", Duplexing.TwoSidedLongEdge => "Bord long",
                 Duplexing.TwoSidedShortEdge => "Bord court", _ => v.ToString()
             });
-            var preview = PrinterGeometry.Media(active, ticket, _vm.Page.Paper);
+            var preview = PrinterGeometry.Media(active, ticket, paper);
             left.Box.Text = preview.Margins.Left.ToString("0.####");
             top.Box.Text = preview.Margins.Top.ToString("0.####");
             right.Box.Text = preview.Margins.Right.ToString("0.####");
@@ -171,7 +171,7 @@ public partial class MainWindow
 
         PrintTicket BuildTicket(PrintQueue active)
         {
-            var current = ticket ?? PrinterGeometry.ForPaper(active, _vm.Page.Paper);
+            var current = ticket ?? PrinterGeometry.ForPaper(active, paper);
             var caps = active.GetPrintCapabilities(current);
             var delta = new PrintTicket
             {

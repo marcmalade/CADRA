@@ -8,4 +8,6 @@ Les nuanciers Vives, Pastel, Neutres et Tons directs simulés RVB offrent des va
 
 Chaque trait est annulable dans la fenêtre. **Appliquer le dessin** enregistre la recette à la portée choisie et crée une entrée dans l’historique du projet. Les coordonnées suivent la photo développée et les annotations se recadrent avec elle dans la planche. Les fichiers source restent intacts.
 
+Sur un placement verrouillé, **Ajouter le dessin à la bibliothèque** crée une version de la photo source en fin de liste. L’atelier affiche le recadrage et le masque de la découpe. Pour une mosaïque, dessinez sur sa photo source. Les annotations suivent les morceaux de l’image repris par les tuiles.
+
 Les primitives de décalage de teinte, trame et postérisation ont été comparées au catalogue de LAYR. La documentation GIMP a servi de référence pour les comportements de pinceau, crayon, aérographe, gomme, remplissage et dégradé. [Manuel des outils de peinture de GIMP](https://docs.gimp.org/3.0/en_GB/gimp-tools-paint.html)

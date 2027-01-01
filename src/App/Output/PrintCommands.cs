@@ -7,14 +7,18 @@ using System.Windows.Media.Imaging;
 using Cadra.Core;
 using Cadra.Lab;
 using Cadra.Output;
-using Geometry = Cadra.Core.Geometry;
 
 namespace Cadra;
 
 public partial class MainWindow
 {
     private sealed record PrintSettings(string? Queue, PrintTicket? Ticket, PrintMedia Media, string Pages,
-        PrintSize Size = PrintSize.Exact, bool Center = false, int Dpi = 300, bool Marks = true, bool Proof = false);
+        PrintSize Size = PrintSize.Exact, bool Center = false, int Dpi = 300, bool Marks = true, bool Proof = false,
+        bool RotateLandscape = false)
+    {
+        public PrintPlan Plan(Project project, Cadra.Core.Page page, PrintCalibration? calibration) =>
+            PrintPlan.Create(project, page, Media, Size, Center, calibration, Dpi, Marks, RotateLandscape);
+    }
     private sealed record PrintTile(int Index, BitmapSource Image, string Label);
 
     private PrintSettings? _printing;
@@ -30,6 +34,7 @@ public partial class MainWindow
         {
             case "print": OpenPrintPreview(); break;
             case "printSetup": PrintSetup(); break;
+            case "printRotate": TogglePortraitPrint(); break;
             case "printSend": await SendPrint(); break;
             case "printCalibrate": PrintCalibrationDialog(); break;
             case "printJobs": PrintJobs(); break;
@@ -85,6 +90,39 @@ public partial class MainWindow
         _printPreviewCancel?.Cancel();
         _printPreviewKey = null;
     }
+
+    private void TogglePortraitPrint()
+    {
+        if (!_inPrint || _printing is not { } settings) return;
+        if (settings.RotateLandscape)
+            _printing = settings with { RotateLandscape = false };
+        else
+        {
+            var paper = PortraitPaper(settings.Media.Paper);
+            var media = settings.Media with { Paper = paper };
+            var ticket = settings.Ticket;
+            if (settings.Queue is { } name && ticket is not null)
+            {
+                using var server = new LocalPrintServer();
+                using var queue = server.GetPrintQueue(name);
+                if (ticket.PageOrientation != PageOrientation.Portrait)
+                    ticket = queue.MergeAndValidatePrintTicket(ticket, new PrintTicket { PageOrientation = PageOrientation.Portrait }).ValidatedPrintTicket;
+                media = PrinterGeometry.Media(queue, ticket, paper);
+                if (!media.DriverMeasured && !settings.Media.DriverMeasured) media = media with { Margins = settings.Media.Margins };
+                if (!IsPortraitPrint(media, ticket))
+                    throw new InvalidOperationException("Le pilote ne confirme pas l’orientation portrait pour ce papier.");
+            }
+            if (!media.Printable.Valid) throw new InvalidOperationException("Les marges laissent une surface imprimable vide.");
+            _printing = settings with { Ticket = ticket, Media = media, RotateLandscape = true };
+        }
+        RefreshPrintPreview();
+    }
+
+    private static Paper PortraitPaper(Paper paper) => paper.Width <= paper.Height ? paper :
+        paper with { Width = paper.Height, Height = paper.Width };
+
+    private static bool IsPortraitPrint(PrintMedia media, PrintTicket? ticket) => media.Paper.Width <= media.Paper.Height &&
+        ticket?.PageOrientation is not (PageOrientation.Landscape or PageOrientation.ReverseLandscape);
 
     private void SelectPrintPage(object sender, SelectionChangedEventArgs e)
     {
@@ -150,6 +188,7 @@ public partial class MainWindow
         PrintTiles.Visibility = key.Overview ? Visibility.Visible : Visibility.Collapsed;
         PrintPreviewImage.Visibility = PrintZoomControls.Visibility = key.Overview ? Visibility.Collapsed : Visibility.Visible;
         PrintOverviewButton.Content = key.Overview ? "Vue page" : "Toutes les pages";
+        PrintRotateButton.Content = settings.RotateLandscape ? "Pivoter à 90° · papier portrait ✓" : "Pivoter à 90° · papier portrait";
         _printPlan = null;
         PrintSummary.Text = $"{settings.Queue ?? "Aucune imprimante sélectionnée"}\n" +
             $"{settings.Media.Paper.Width:0.##} × {settings.Media.Paper.Height:0.##} mm · {settings.Ticket?.PageMediaType?.ToString() ?? "Support du pilote"}\n" +
@@ -162,8 +201,7 @@ public partial class MainWindow
                 var tiles = await Task.Run(() => project.Pages.Select((sheet, index) =>
                 {
                     token.ThrowIfCancellationRequested();
-                    var plan = PrintPlan.Create(project, sheet, settings.Media, settings.Size, settings.Center,
-                        calibration, settings.Dpi, settings.Marks);
+                    var plan = settings.Plan(project, sheet, calibration);
                     var dpi = (int)Math.Clamp(220 * 25.4 / Math.Max(plan.Media.Paper.Width, plan.Media.Paper.Height), 8, 44);
                     using var raster = plan.Render(project, dpi, preview: true, guides: guide, token);
                     var warning = plan.Crops || plan.Missing > 0 ? " · À vérifier" : "";
@@ -176,7 +214,7 @@ public partial class MainWindow
             }
             var result = await Task.Run(() =>
             {
-                var plan = PrintPlan.Create(project, page, settings.Media, settings.Size, settings.Center, calibration, settings.Dpi, settings.Marks);
+                var plan = settings.Plan(project, page, calibration);
                 var dpi = (int)Math.Clamp(1400 * 25.4 / Math.Max(plan.Media.Paper.Width, plan.Media.Paper.Height), 20, 155);
                 using var raster = plan.Render(project, dpi, preview: true, guides: guide, token);
                 var pixels = ColorPreview(Imaging.Wpf(raster, dpi));
@@ -211,6 +249,7 @@ public partial class MainWindow
             $"Zone imprimable {printable.W:0.##} × {printable.H:0.##} mm",
             $"Échelle {plan.ScaleX:P1} × {plan.ScaleY:P1}",
         };
+        if (plan.Rotated) text.Insert(0, "Page paysage pivotée de 90° sur papier portrait.");
         if (!plan.Media.DriverMeasured) text.Add("Zone de référence. Le pilote n’a pas confirmé les marges.");
         if (plan.Outside > 0) text.Add($"{plan.Outside} cadre(s) seront rognés.");
         if (plan.CutsOutside > 0) text.Add($"{plan.CutsOutside} trait(s) de coupe hors zone.");
@@ -224,10 +263,8 @@ public partial class MainWindow
     {
         if (_printPlan is not { } plan || PrintPreviewImage.ActualWidth <= 0) return;
         var cursor = e.GetPosition(PrintPreviewImage);
-        var x = (cursor.X / PrintPreviewImage.ActualWidth * plan.Media.Paper.Width - plan.X) / plan.ScaleX;
-        var y = (cursor.Y / PrintPreviewImage.ActualHeight * plan.Media.Paper.Height - plan.Y) / plan.ScaleY;
-        var cell = Geometry.Cells(plan.Page).LastOrDefault(c => c.Inner.Contains(x, y) &&
-            plan.Page.Placements.GetValueOrDefault(c.Id)?.PhotoId is not null);
+        var cell = plan.PhotoAt(_vm.Project, cursor.X / PrintPreviewImage.ActualWidth * plan.Media.Paper.Width,
+            cursor.Y / PrintPreviewImage.ActualHeight * plan.Media.Paper.Height);
         if (cell is null) return;
         _vm.Cells.Clear();
         _vm.Cells.Add(cell.Id);

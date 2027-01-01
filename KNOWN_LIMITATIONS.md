@@ -1,4 +1,4 @@
-# Limites connues de CADRA 0.3
+# Limites connues de CADRA 0.5
 
 - HEIC/HEIF et RAW dépendent du codec Windows et du modèle de fichier. Les TIFF 16 bits conservent leur précision dans la chaîne de développement. Les sorties de planches et le flux vers le pilote utilisent des composantes 8 bits.
 - Les corrections optiques sont manuelles. Les simulations argentiques sont des interprétations originales. AUTO est statistique et mesure les couleurs et les tons de l’image. Le contrôle visuel a couvert quatre références.
@@ -10,3 +10,6 @@
 - L’atelier de dessin propose une sélection rectangulaire, un remplissage de zone, des tampons de forme, le clonage depuis la photo développée et une gomme de dessin. La sélection par couleur et la pression du stylet restent hors de cette version. Le nuancier de tons directs est une approximation RVB. Les effets de matière simulent l’aspect dans l’image.
 - Le PDF utilise les couleurs sRGB de la composition et conserve les tracés de cadres et de coupe en vecteurs. Les profils ICC RVB personnalisés sont disponibles pour les exports d’images. Les dessins sur photo sont intégrés à la photo au rendu.
 - La publication est un dossier Windows x64 autonome destiné à un usage local. L’exécutable et ses dépendances doivent rester ensemble.
+- Le recadrage automatique détecte les bords rectilignes et les bandes assez uniformes. Les captures chargées ou les images dont les marges se confondent avec le contenu se règlent avec les poignées.
+- Les motifs génèrent jusqu’à 48 zones. Le pas en millimètres correspond à la largeur de référence choisie et à la même largeur de placement en impression. Les masques rendent l’extérieur transparent. Les repères de coupe de la planche suivent les cadres.
+- L’aimantation des courbes se fait localement. Deux courbes de rayons différents peuvent se toucher en un point. L’outil utilise les contours vectoriels des découpes et des cadres. Pour aimanter autour d’un PNG importé, crée d’abord un masque dans Découpe. Dans un PDF, chaque calque avec fondu ou spray est incorporé comme image transparente, à la résolution choisie dans la limite de 24 millions de pixels par calque.

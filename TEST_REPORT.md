@@ -68,3 +68,51 @@ Le parcours dans la fenêtre Windows a ouvert une photo depuis l’aperçu HP, d
 Les deux files HP DeskJet 3700 déclarent une zone A4 d’environ 204,07 × 281,33 mm. La file HP DeskJet 3700 series valide 101,60 × 152,40 mm pour le format 4 × 6, avec 95,68 × 136,74 mm utiles. L’autre file valide un format personnalisé proche de 100 × 150 mm, avec 94,07 × 134,35 mm utiles. Les types de support déclarés sont Papier ordinaire sur la première et une liste vide sur l’autre. La vérification a lu les tickets et capacités du pilote. La qualification du brillant et de la géométrie mesurée sur papier reste ouverte.
 
 Les PDF de vérification et le projet de démonstration sont disponibles sous `artifacts/qa-phase3/sorties`. La commande `CADRA.Tests.dll --hp-media` affiche les capacités lues sans soumettre de travail.
+
+## 16 novembre 2026 · Découpes et motifs
+
+Compilation Release et publication autonome Windows x64 de CADRA 0.4.0. **43 scénarios réussis sur 43**, zéro avertissement et zéro erreur. Les six nouveaux scénarios couvrent les bords de capture, les masques combinés et leur canal alpha, les erreurs de formule, les bandes Fibonacci en millimètres, la permutation des tuiles, la réouverture du projet et l’export A4.
+
+Dans la fenêtre Windows, le recadrage automatique a retiré les barres d’une capture de test de 360 × 260 px. Six bandes Fibonacci ont été ajoutées comme découpes séparées, puis placées en conservant les trois placements existants. Les neuf éléments étaient présents à la réouverture du projet. Le menu **Insérer…** et l’aperçu des motifs ont été contrôlés dans le binaire publié.
+
+Le journal, la planche A4 et les fichiers d’exemple se trouvent sous `artifacts/qa-cutouts`. Les empreintes de l’exécutable et de `CADRA.dll` dans le ZIP correspondent à la publication.
+
+## 16 novembre 2026 · Composition magnétique et calques
+
+Publication autonome CADRA 0.5.0 Windows x64. **51 tests réussis**, zéro avertissement et zéro erreur. Les huit vérifications ajoutées couvrent les arêtes obliques, les repères X et Y, le contour d’un anneau transformé, l’ordre des calques, l’opacité, la fusion Produit, le fondu, le spray, les archives v4 et v5, les sorties A4 et le signalement d’un contour pivoté hors de la zone imprimable.
+
+Dans la fenêtre Windows, la commande **Coller ces deux arêtes…** a assemblé deux triangles avec un écart de 0 mm après une correction de 13°. L’inspecteur a affiché les mêmes extrémités en ordre opposé, A (25, 95) mm et B (87, 33) mm pour le calque mobile. La planche de validation et le panneau d’aspect ont été ouverts dans un profil de test isolé.
+
+Le PDF A4 a été rendu avec Poppler à 127 DPI. Sur sept points répartis de l’arrière-plan au cœur du fondu, les composantes RVB diffèrent au plus d’un niveau par rapport au PNG. Le dossier `artifacts/qa-composition` contient le journal, les sorties et le projet d’exemple. Les empreintes des binaires et des exemples archivés correspondent aux fichiers publiés.
+
+## 16 novembre 2026 · Inspecteur de sélection et sens du raccord
+
+CADRA 0.5.1 ajoute trois scénarios. Ils vérifient la conversion pixels et millimètres, le redimensionnement groupé et individuel, la préservation des attributs non édités et des calques verrouillés, ainsi que la relecture des nouvelles préférences.
+
+Dans Windows, la préférence **Zone 2 vers zone 1** a déplacé le triangle lagon sur la diagonale du triangle corail. Dans le volet **Zone**, cinq calques ont ensuite reçu une rotation de 18°, une opacité de 67 % et un déplacement de la sélection vers X = 312 px à 300 DPI. La lecture de l’archive enregistrée confirme les valeurs sur les cinq placements et `26,416 mm` pour l’origine X. Les contours net, fondu et spray sont toujours distincts.
+
+Les résultats du build final et la planche de validation sont sous `artifacts/qa-inspector`. **54 tests réussis**, zéro avertissement et zéro erreur.
+
+## 16 novembre 2026 · Réglages en direct, groupes et aide bilingue
+
+CADRA 0.5.2 ajoute quatre scénarios. Ils couvrent les réglages retenus au changement de sélection, une seule entrée d’historique pour un geste, le dégroupement depuis un membre, les deux ressources de manuel, la recherche et les descriptions contextuelles.
+
+Dans la fenêtre Windows, le triangle corail est resté à 31° après avoir sélectionné l’anneau et être revenu au triangle. Un groupe de cinq calques est resté à 22° après désélection et nouvelle sélection. Le clic droit a proposé **Dégrouper**. Le dégroupement a conservé les angles. Aucune sauvegarde n’a été utilisée pendant ces vérifications.
+
+Le bouton **?** a affiché les explications du champ Rotation et du menu Aide dans la barre inférieure. Les manuels français et anglais ont été ouverts depuis leur entrée dédiée. Les chapitres sont aussi fournis dans le dossier Documentation de la publication. Le journal est sous `artifacts/qa-help`.
+
+## CADRA 0.5.3 · Orientation, versions et volet Ajuster
+
+Compilation Release et publication autonome Windows x64. **60 tests réussis**, zéro avertissement et zéro erreur. Les deux nouveaux scénarios couvrent la réversibilité des quarts de tour, le cadrage en modes Remplir et Ajuster, l’ordre et la persistance des versions, ainsi que l’application de la retouche aux miniatures.
+
+Dans la fenêtre Windows, une capture de 360 × 260 px est passée à 260 × 360 px puis est revenue en paysage dans la même version. La retouche est apparue après les entrées existantes. Une découpe automatique de 316 × 183 px a ensuite été ajoutée en dernier. Le volet a affiché d’abord les trois catégories essentielles et le contrôle **Réglages avancés** a révélé les autres catégories.
+
+La même photo a pivoté dans un placement déverrouillé. **Zone → Image dans le cadre → Ajuster** a réaffiché le contenu entier. L’archive de test conserve le cadre à 0°, un angle photo de 90°, le mode Ajuster, la source à 0° et un rectangle de recadrage absent. Les empreintes des binaires, des guides et des exemples du ZIP correspondent aux fichiers de travail. Le journal et le projet de test sont sous `artifacts/qa-photo`.
+
+## CADRA 0.5.4 · Dessin et impression paysage sur papier portrait
+
+Publication Windows x64, **61 tests réussis**, zéro avertissement et zéro erreur. Le test d’impression vérifie le quart de tour, la conservation de l’échelle à 100 %, le centrage après calibration, la transformation inverse des clics et les pixels du rendu portrait de 1 050 × 1 485 px à 127 DPI.
+
+Dans la fenêtre Windows, un trait sur un placement verrouillé a été enregistré dans une nouvelle version en fin de bibliothèque. Un second trait a été tracé à l’intérieur d’un masque étoile après une rotation de 90°. L’archive de test contient les deux dessins et préserve le placement verrouillé.
+
+Le pilote HP DeskJet 3700 a validé le format ISO A4 et l’orientation Portrait, avec une zone imprimable de 204,07 × 281,33 mm. L’aperçu a montré la planche, la photo et ses repères pivotés à 100 %, tout en permettant de sélectionner la photo. Windows signalait la file HP hors connexion pendant l’essai. Le tirage physique reste à vérifier. Le journal et les fichiers de validation sont sous `artifacts/qa-draw-print`.

@@ -207,7 +207,7 @@ public partial class MainWindow
         var cells = Geometry.Cells(page);
         target ??= cells.FirstOrDefault(c => !Locked(page, c) && page.Placements.GetValueOrDefault(c.Id)?.PhotoId is null)?.Id;
         if (!target.HasValue) throw new InvalidOperationException("Sélectionnez une zone de destination ou ajoutez une page.");
-        var next = Pagination.Put(page, target.Value, ids);
+        var next = Pagination.Put(page, target.Value, ids, _vm.Photos);
         _showPhotos = false;
         _panel = "Zone";
         _vm.Cells.Clear();

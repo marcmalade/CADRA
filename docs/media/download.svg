@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="396" height="68" viewBox="0 0 396 68">
+  <rect width="396" height="68" rx="9" fill="#222"/>
+  <path d="M37 18v22m-9-9 9 9 9-9m-22 9v8h26v-8" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <text x="74" y="30" fill="#fff" font-weight="bold" font-size="19">Download for Windows x64</text>
+    <text x="74" y="51" fill="#ccc" font-size="14">CADRA 0.5.4 · 62.4 MiB</text>
+  </g>
+</svg>

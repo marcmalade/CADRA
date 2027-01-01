@@ -150,7 +150,7 @@ public partial class MainWindow
             var next = card.IncludeOptics ? card.Settings : MergeSection(card.Settings, old.Settings, DevelopmentSection.Geometry);
             project = Development.Set(project, target, old.Change(next, card.Name));
         }
-        if (targets.Length > 0) _vm.Change(project);
+        if (targets.Length > 0) ChangePhotoEdits(project, targets);
         Notice("Preset appliqué · " + card.Name);
         await Task.CompletedTask;
     }

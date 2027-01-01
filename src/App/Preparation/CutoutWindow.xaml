@@ -1,0 +1,86 @@
+<Window x:Class="Cadra.Preparation.CutoutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Préparer la découpe" Width="1120" Height="800" MinWidth="730" MinHeight="520"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" UseLayoutRounding="True"
+        Background="{StaticResource Base}" Foreground="{StaticResource Text}" FontFamily="Segoe UI" FontSize="13">
+  <DockPanel Margin="16">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+      <StackPanel>
+        <TextBlock Text="Préparer la découpe" FontSize="23" FontWeight="SemiBold"/>
+        <TextBlock x:Name="PhotoTitle" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
+    </DockPanel>
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button Content="Annuler" IsCancel="True" Margin="0,0,8,0"/>
+        <Button x:Name="UpdateButton" Content="Modifier la découpe existante" Click="UpdateClick" Margin="0,0,8,0"/>
+        <Button Content="Ajouter en fin de bibliothèque" Click="AddClick" Style="{StaticResource Primary}"/>
+      </StackPanel>
+      <TextBlock x:Name="Status" Foreground="{StaticResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+    </DockPanel>
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="322"/></Grid.ColumnDefinitions>
+      <DockPanel Margin="0,0,14,0">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+          <Button Content="Auto · marges" Click="AutoClick" Margin="0,0,6,4"/>
+          <Button Content="Auto · capture d’écran" Tag="screen" Click="AutoClick" Margin="0,0,6,4"/>
+          <Button Content="Recadrer" Click="CropClick" Margin="0,0,6,4"/>
+          <ComboBox x:Name="RatioChoice" Width="110" Margin="0,0,6,4" SelectionChanged="RatioChanged"
+                    ToolTip="Proportions du recadrage" AutomationProperties.Name="Proportions du recadrage"/>
+          <Button Content="Image entière" Click="ResetCropClick" Margin="0,0,0,4"/>
+        </WrapPanel>
+        <Border x:Name="CanvasHost" Background="{StaticResource Work}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" ClipToBounds="True"/>
+      </DockPanel>
+      <Border Grid.Column="1" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Background="{StaticResource Panel}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="13">
+            <DockPanel Margin="0,0,0,7">
+              <TextBlock Text="Résultat" FontSize="15" FontWeight="SemiBold"/>
+              <TextBlock x:Name="Dimensions" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="{StaticResource Muted}"/>
+            </DockPanel>
+            <Border Background="{StaticResource Work}" CornerRadius="3">
+              <Image x:Name="ResultImage" Height="115" Stretch="Uniform" AutomationProperties.Name="Résultat de la découpe"/>
+            </Border>
+            <TextBlock Text="Nom dans la bibliothèque" Margin="0,9,0,3" Foreground="{StaticResource Muted}"/>
+            <TextBox x:Name="EntryName" MaxLength="120" AutomationProperties.Name="Nom de la découpe"/>
+            <Separator Margin="0,9"/>
+            <TextBlock Text="Masques" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,7"/>
+            <DockPanel Margin="0,0,0,4">
+              <Button DockPanel.Dock="Right" Content="Ajouter" Click="AddMaskClick" Margin="5,0,0,0"/>
+              <ComboBox x:Name="Shapes" AutomationProperties.Name="Forme du masque"/>
+            </DockPanel>
+            <ListBox x:Name="Masks" MinHeight="33" MaxHeight="96" SelectionChanged="MaskChanged" AutomationProperties.Name="Masques de la découpe"/>
+            <WrapPanel Margin="0,5,0,4">
+              <Button Content="↑" Tag="-1" Click="MoveMaskClick" AutomationProperties.Name="Remonter le masque" Margin="0,0,4,0"/>
+              <Button Content="↓" Tag="1" Click="MoveMaskClick" AutomationProperties.Name="Descendre le masque" Margin="0,0,4,0"/>
+              <Button Content="Dupliquer" Click="DuplicateMaskClick" Margin="0,0,4,0"/>
+              <Button Content="Retirer" Click="RemoveMaskClick"/>
+            </WrapPanel>
+            <ComboBox x:Name="Operation" Margin="0,3,0,7" SelectionChanged="OperationChanged" AutomationProperties.Name="Combinaison du masque"/>
+            <Expander x:Name="Numbers" Header="Dimensions et réglages précis" Margin="0,3,0,5">
+              <StackPanel x:Name="Fields" Margin="0,6,0,0">
+                <UniformGrid Columns="2">
+                  <StackPanel Margin="0,0,4,4"><TextBlock Text="X (%)"/><TextBox x:Name="X" AutomationProperties.Name="Position X en pourcentage"/></StackPanel>
+                  <StackPanel Margin="4,0,0,4"><TextBlock Text="Y (%)"/><TextBox x:Name="Y" AutomationProperties.Name="Position Y en pourcentage"/></StackPanel>
+                  <StackPanel Margin="0,0,4,4"><TextBlock Text="Largeur (%)"/><TextBox x:Name="W" AutomationProperties.Name="Largeur en pourcentage"/></StackPanel>
+                  <StackPanel Margin="4,0,0,4"><TextBlock Text="Hauteur (%)"/><TextBox x:Name="H" AutomationProperties.Name="Hauteur en pourcentage"/></StackPanel>
+                </UniformGrid>
+                <UniformGrid x:Name="ShapeFields" Columns="3">
+                  <StackPanel><TextBlock Text="Angle (°)"/><TextBox x:Name="Angle" AutomationProperties.Name="Angle du masque"/></StackPanel>
+                  <StackPanel Margin="4,0"><TextBlock Text="Détail"/><TextBox x:Name="Detail" AutomationProperties.Name="Branches ou grains"/></StackPanel>
+                  <StackPanel><TextBlock Text="Arrondi (%)"/><TextBox x:Name="Roundness" AutomationProperties.Name="Arrondi ou creux du masque"/></StackPanel>
+                </UniformGrid>
+                <Button Content="Appliquer les valeurs" Click="ApplyValuesClick" Margin="0,6,0,0"/>
+              </StackPanel>
+            </Expander>
+            <Separator Margin="0,8"/>
+            <Button Content="Créer une découpe par masque" Click="SplitMasksClick" Margin="0,0,0,5"/>
+            <Button Content="Générer un motif…" Click="PatternClick"/>
+            <Button x:Name="ClearTiles" Content="Retirer la mosaïque ou les bandes" Click="ClearTilesClick" Margin="0,6,0,0" Visibility="Collapsed"/>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </DockPanel>
+</Window>

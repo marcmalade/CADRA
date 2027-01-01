@@ -258,7 +258,8 @@ internal static partial class Program
             var result = Path.Combine(dir, "result.png");
             if (File.Exists(result)) File.Delete(result);
             var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
-            var host = Path.GetFullPath(Path.Combine("src", "App", "bin", configuration, "net10.0-windows", "CADRA.exe"));
+            var repo = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            var host = Path.Combine(repo, "src", "App", "bin", configuration, "net10.0-windows", "CADRA.exe");
             ExtensionRunner.Run(entry, photo.Path, result, host).GetAwaiter().GetResult();
             var edited = Imaging.Inspect(result);
             using var a = DevelopEngine.Render(photo, 400);
